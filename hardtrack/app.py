@@ -37,14 +37,11 @@ def _ensure_schema(conn):
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "schema.sql")
     with open(path, encoding="utf-8") as fh: ddl = fh.read()
     cur = conn.cursor()
-    cur.execute("select pg_advisory_lock(7272001)")
     try:
+        cur.execute("select pg_advisory_xact_lock(7272001)")  # released automatically at commit/rollback
         cur.execute(ddl); conn.commit()
     except Exception:
         conn.rollback(); raise
-    finally:
-        try: cur.execute("select pg_advisory_unlock(7272001)"); conn.commit()
-        except Exception: pass
     _schema_ready = True
 
 def db():
