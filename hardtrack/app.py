@@ -1,6 +1,6 @@
-import os, io, csv
+import os, io, csv, re
 from functools import wraps
-import psycopg2, psycopg2.extras
+import psycopg2, psycopg2.extras, psycopg2.errors
 from flask import Flask, g, request, session, redirect, url_for, render_template, flash, jsonify, send_file, Response
 from werkzeug.security import generate_password_hash, check_password_hash
 from reportlab.lib.pagesizes import A4
@@ -16,14 +16,60 @@ CREDIT = "Built and powered by Emtrixz Technology"
 BROWN = colors.HexColor("#7A5238"); DARK = colors.HexColor("#0D0A08")
 COLS = ["name", "brand", "bar_number", "spec", "unit", "cost_price", "selling_price", "stock_balance", "reorder_level"]
 
+class DbConfigError(Exception):
+    """DATABASE_URL is missing or is not a real Postgres connection string."""
+
+def _dsn():
+    url = os.environ.get("DATABASE_URL", "").strip().strip('"').strip("'")
+    if not re.match(r"^postgres(ql)?://", url):
+        raise DbConfigError("DATABASE_URL is missing or invalid. In Render open your service, go to Environment, "
+                            "and set DATABASE_URL to your full Postgres connection string "
+                            "(it must start with postgresql://).")
+    if "sslmode=" not in url and not re.search(r"@(localhost|127\.0\.0\.1)[:/]", url):
+        url += ("&" if "?" in url else "?") + "sslmode=require"
+    return url
+
+_schema_ready = False
+def _ensure_schema(conn):
+    """Create tables on first connection (safe to run many times, safe with 2 gunicorn workers)."""
+    global _schema_ready
+    if _schema_ready: return
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "schema.sql")
+    with open(path, encoding="utf-8") as fh: ddl = fh.read()
+    cur = conn.cursor()
+    cur.execute("select pg_advisory_lock(7272001)")
+    try:
+        cur.execute(ddl); conn.commit()
+    except Exception:
+        conn.rollback(); raise
+    finally:
+        try: cur.execute("select pg_advisory_unlock(7272001)"); conn.commit()
+        except Exception: pass
+    _schema_ready = True
+
 def db():
     if "db" not in g:
-        g.db = psycopg2.connect(os.environ["DATABASE_URL"], cursor_factory=psycopg2.extras.RealDictCursor)
+        conn = psycopg2.connect(_dsn(), cursor_factory=psycopg2.extras.RealDictCursor, connect_timeout=10)
+        try: _ensure_schema(conn)
+        except Exception: conn.close(); raise
+        g.db = conn
     return g.db
 @app.teardown_appcontext
 def _close(e):
     c = g.pop("db", None)
     if c: c.close()
+@app.errorhandler(DbConfigError)
+def _cfg_err(e):
+    app.logger.error("Config error: %s", e)
+    return f"<h2>HardTrack setup problem</h2><p>{e}</p>", 503
+@app.errorhandler(psycopg2.OperationalError)
+def _db_err(e):
+    app.logger.error("Database connection failed: %s", e)
+    return ("<h2>HardTrack cannot reach its database</h2><p>Check that DATABASE_URL on Render is correct "
+            "(for Supabase use the Session pooler connection string, with your password URL-encoded). "
+            "See the Render logs for details.</p>"), 503
+@app.route("/favicon.ico")
+def favicon(): return "", 204
 def q(sql, a=(), one=False):
     cur = db().cursor(); cur.execute(sql, a)
     return (cur.fetchone() if one else cur.fetchall()) if cur.description else None
@@ -45,13 +91,23 @@ def num(v, d=0):
 def signup():
     if request.method == "POST":
         f = request.form
-        if q("select 1 from users where login_id=%s", (f["login_id"].strip().lower(),), True):
-            flash("That email or phone is already registered."); return render_template("auth.html", mode="signup")
-        s = q("insert into shops(name,address,phone,currency) values(%s,%s,%s,%s) returning id",
-              (f["shop"], f["address"], f["phone"], f.get("currency") or "UGX"), True)
-        q("insert into users(shop_id,owner_name,login_id,password_hash) values(%s,%s,%s,%s)",
-          (s["id"], f["owner"], f["login_id"].strip().lower(), generate_password_hash(f["password"])))
-        db().commit(); flash("Account created. Log in to continue."); return redirect(url_for("login"))
+        login_id = f.get("login_id", "").strip().lower()
+        shop, owner, pw = f.get("shop", "").strip(), f.get("owner", "").strip(), f.get("password", "")
+        if not (login_id and shop and owner and pw):
+            flash("Please fill in all required fields."); return render_template("auth.html", mode="signup")
+        if len(pw) < 6:
+            flash("Password must be at least 6 characters."); return render_template("auth.html", mode="signup")
+        try:
+            if q("select 1 from users where login_id=%s", (login_id,), True):
+                flash("That email or phone is already registered."); return render_template("auth.html", mode="signup")
+            s = q("insert into shops(name,address,phone,currency) values(%s,%s,%s,%s) returning id",
+                  (shop, f.get("address", "").strip(), f.get("phone", "").strip(), f.get("currency", "").strip().upper() or "UGX"), True)
+            q("insert into users(shop_id,owner_name,login_id,password_hash) values(%s,%s,%s,%s)",
+              (s["id"], owner, login_id, generate_password_hash(pw)))
+            db().commit()
+        except psycopg2.errors.UniqueViolation:
+            db().rollback(); flash("That email or phone is already registered."); return render_template("auth.html", mode="signup")
+        flash("Account created. Log in to continue."); return redirect(url_for("login"))
     return render_template("auth.html", mode="signup")
 @app.route("/login", methods=["GET", "POST"])
 def login():
