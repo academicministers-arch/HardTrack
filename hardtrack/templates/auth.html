@@ -1,0 +1,10 @@
+{% extends "base.html" %}{% block a %}<div class="authw"><div class="authc"><div style="text-align:center;margin-bottom:22px"><div class="logo">Hard<b>Track</b></div><div class="tag">TRACK. SELL. GROW.</div></div>
+{% with m=get_flashed_messages() %}{% for x in m %}<div class="flash">{{ x }}</div>{% endfor %}{% endwith %}
+<form method="post" class="card" style="display:grid;gap:12px"><h2 class="brownh">{{ 'Create your shop account' if mode=='signup' else 'Welcome back' }}</h2>
+{% if mode=='signup' %}<div><label>Shop name</label><input name="shop" required></div><div><label>Owner name</label><input name="owner" required></div>
+<div><label>Shop address (on receipts)</label><input name="address" required></div><div><label>Contact phone (on receipts)</label><input name="phone" required></div>
+<div><label>Currency</label><input name="currency" value="UGX"></div>{% endif %}
+<div><label>Email or phone (login ID)</label><input name="login_id" required></div><div><label>Password</label><input type="password" name="password" minlength="6" required></div>
+<button>{{ 'Sign up' if mode=='signup' else 'Log in' }}</button>
+<a href="{{ url_for('login' if mode=='signup' else 'signup') }}" style="text-align:center">{{ 'Have an account? Log in' if mode=='signup' else 'New shop? Create an account' }}</a></form>
+<div class="foot">{{ CREDIT }}</div></div></div>{% endblock %}

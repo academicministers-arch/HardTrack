@@ -1,0 +1,4 @@
+{% extends "base.html" %}{% block c %}<h1 class="brownh">Receipts</h1><p class="sub">Every sale is saved as a PDF you can reopen and share.</p>
+<div class="card tw"><table><tr><th>Receipt</th><th>Date</th><th>Customer</th><th>Total</th><th></th></tr>
+{% for r in rows %}<tr><td>{{ r.receipt_no }}</td><td>{{ r.created_at.strftime('%Y-%m-%d %H:%M') }}</td><td>{{ r.customer or 'Walk-in' }}</td><td>{{ cur }} {{ '{:,.0f}'.format(r.total) }}</td>
+<td><a href="{{ url_for('receipt_pdf_route',sid_=r.id) }}" target="_blank">Open PDF</a></td></tr>{% else %}<tr><td colspan="5">No sales yet. Make one in Point of Sale.</td></tr>{% endfor %}</table></div>{% endblock %}

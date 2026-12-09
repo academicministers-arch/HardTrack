@@ -1,0 +1,7 @@
+{% extends "base.html" %}{% block c %}<h1 class="brownh">{{ shop_name }}</h1><p class="sub">Your shop at a glance.</p>
+<div class="grid"><div class="card kpi">{{ k.n }}<small>Products</small></div><div class="card kpi">{{ cur }} {{ '{:,.0f}'.format(k.val) }}<small>Stock value (cost)</small></div>
+<div class="card kpi">{{ cur }} {{ '{:,.0f}'.format(today.t) }}<small>Sales today ({{ today.c }})</small></div><div class="card kpi" style="color:var(--low)">{{ k.low }}<small>Low stock</small></div>
+<div class="card kpi" style="color:var(--out)">{{ k.out }}<small>Out of stock</small></div></div>
+<div class="card"><h2>Reorder alerts</h2>{% if alerts %}<div class="tw"><table><tr><th>Item</th><th>Spec</th><th>Balance</th><th>Status</th></tr>
+{% for p in alerts %}<tr><td>{{ p.name }}</td><td>{{ p.spec }}</td><td>{{ p.stock_balance }} {{ p.unit }}</td><td><span class="pill {{ 'out' if p.stock_balance<=0 else 'low' }}">{{ 'Out of stock' if p.stock_balance<=0 else 'Low' }}</span></td></tr>{% endfor %}</table></div>
+{% else %}<p class="sub">All items are healthy.</p>{% endif %}</div>{% endblock %}

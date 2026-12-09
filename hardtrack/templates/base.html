@@ -1,0 +1,8 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HardTrack</title>
+<link rel="stylesheet" href="{{ url_for('static',filename='css/style.css') }}"></head><body>
+{% if session.shop_id %}<div class="shell"><nav class="side"><div class="logo">Hard<b>Track</b></div><div class="tag" style="margin-bottom:18px">TRACK. SELL. GROW.</div>
+{% for ep,l in [('dashboard','Dashboard'),('inventory','Inventory'),('pos','Point of Sale'),('receipts','Receipts'),('analytics','Analytics')] %}<a href="{{ url_for(ep) }}" class="{{ 'on' if request.endpoint==ep }}">{{ l }}</a>{% endfor %}
+<a href="{{ url_for('logout') }}">Log out</a></nav><main class="main">
+{% with m=get_flashed_messages() %}{% for x in m %}<div class="flash">{{ x }}</div>{% endfor %}{% endwith %}
+{% block c %}{% endblock %}<div class="foot">{{ CREDIT }}</div></main></div>
+{% else %}{% block a %}{% endblock %}{% endif %}{% block js %}{% endblock %}</body></html>

@@ -1,0 +1,10 @@
+{% extends "base.html" %}{% block c %}<h1 class="brownh">Analytics</h1><p class="sub">Pick a product to see how it sells and how its stock moves.</p>
+<div class="card"><select id="p"><option value="">Select a product</option>{% for i in items %}<option value="{{ i.id }}">{{ i.name }} {{ i.brand }} {{ i.spec }}</option>{% endfor %}</select></div>
+<div class="grid"><div class="card"><h2>Units sold, daily (30 days)</h2><canvas id="c1"></canvas></div><div class="card"><h2>Units sold, weekly (12 weeks)</h2><canvas id="c2"></canvas></div></div>
+<div class="card"><h2>Stock balance history</h2><canvas id="c3" height="90"></canvas></div>{% endblock %}
+{% block js %}<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script><script>
+Chart.defaults.color='#a79b91';Chart.defaults.borderColor='#2e2219';const ch={};
+function draw(id,type,s,label,color){ch[id]&&ch[id].destroy();ch[id]=new Chart(document.getElementById(id),{type,data:{labels:s.labels,datasets:[{label,data:s.data,backgroundColor:color+'cc',borderColor:color,tension:.3,fill:type=='line'}]},options:{plugins:{legend:{display:false}}}})}
+document.getElementById('p').onchange=async e=>{if(!e.target.value)return;const d=await (await fetch('/api/analytics/'+e.target.value)).json();
+draw('c1','bar',d.daily,'Units','#b07a50');draw('c2','bar',d.weekly,'Units','#7a5238');draw('c3','line',d.history,'Balance','#f3eee9')};
+</script>{% endblock %}
