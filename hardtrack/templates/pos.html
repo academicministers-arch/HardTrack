@@ -1,15 +1,27 @@
 {% extends "base.html" %}{% block c %}<h1 class="brownh">Point of Sale</h1><p class="sub">Search an item, add it, then check out.</p>
 <div class="pos"><div class="card"><input id="s" placeholder="Search name, brand, spec or bar number" autofocus><div class="res" id="res"></div></div>
-<div class="card"><h2>Cart</h2><input id="cust" placeholder="Customer name (optional)" style="margin-bottom:10px"><div id="cart"></div><div class="tot" id="tot"></div><button id="go" style="width:100%">Complete sale &amp; get receipt</button><p id="err" style="color:var(--out)"></p></div></div>{% endblock %}
+<div class="card"><h2>Cart</h2><input id="cust" placeholder="Customer name (optional)" style="margin-bottom:10px"><div id="cart"></div><div class="tot" id="tot"></div>
+<div class="form" style="margin-bottom:10px"><div><label>Payment method</label><select id="meth"><option>Cash</option><option>Mobile Money</option><option>Card</option><option>Bank Transfer</option></select></div>
+<div id="paidw"><label>Amount received</label><input id="paid" type="number" step="any" min="0" placeholder="Cash handed over"></div>
+<div><label>Receipt paper</label><select id="paper"><option value="80">80 mm roll</option><option value="58">58 mm roll</option></select></div></div>
+<p class="sub" id="chg" style="margin:0 0 10px;font-weight:600"></p><button id="go" style="width:100%">Complete sale &amp; get receipt</button><p id="err" style="color:var(--out)"></p></div></div>{% endblock %}
 {% block js %}<script>
 const items={{ items|tojson }},cur="{{ cur }}",cart={};const $=i=>document.getElementById(i),f=n=>Number(n).toLocaleString();
 function list(){const t=$('s').value.toLowerCase();$('res').innerHTML=items.filter(p=>(p.name+p.brand+p.spec+p.bar_number).toLowerCase().includes(t)).slice(0,40).map(p=>
 `<div class="row" onclick="add(${p.id})"><div>${p.name} <small>${p.brand} · ${p.spec} · Bar# ${p.bar_number||'-'}</small></div><div style="text-align:right">${cur} ${f(p.selling_price)}<small>Stock ${p.stock_balance} ${p.unit}</small></div></div>`).join('')||'<p class="sub">No matching items.</p>'}
 function add(id){const p=items.find(x=>x.id==id);cart[id]=Math.min((cart[id]||0)+1,p.stock_balance);draw()}
 function setq(id,v){const p=items.find(x=>x.id==id);v=parseFloat(v)||0;if(v<=0)delete cart[id];else cart[id]=Math.min(v,p.stock_balance);draw()}
+let total=0;function chg(){const c=$('meth').value=='Cash';$('paidw').style.display=c?'':'none';const v=parseFloat($('paid').value);
+$('chg').style.color=(c&&v>=total)?'var(--ok)':'var(--out)';$('chg').textContent=!c||!$('paid').value?'':(v>=total?'Change to give: '+cur+' '+f(v-total):'Short by '+cur+' '+f(total-v))}
 function draw(){let t=0;$('cart').innerHTML=Object.keys(cart).map(id=>{const p=items.find(x=>x.id==id);t+=cart[id]*p.selling_price;
-return `<div class="row"><div>${p.name}<small>${p.spec}</small></div><input class="qty" type="number" step="any" value="${cart[id]}" onchange="setq(${id},this.value)"></div>`}).join('')||'<p class="sub">Cart is empty.</p>';$('tot').textContent=cur+' '+f(t)}
+return `<div class="row"><div>${p.name}<small>${p.spec}</small></div><input class="qty" type="number" step="any" value="${cart[id]}" onchange="setq(${id},this.value)"></div>`}).join('')||'<p class="sub">Cart is empty.</p>';total=t;$('tot').textContent=cur+' '+f(t);chg()}
 $('s').oninput=list;$('go').onclick=async()=>{$('err').textContent='';const l=Object.keys(cart).map(id=>({id,qty:cart[id]}));if(!l.length){$('err').textContent='Add an item first.';return}
-$('go').disabled=true;const r=await fetch('/pos/checkout',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({customer:$('cust').value,items:l})});const d=await r.json();$('go').disabled=false;
-if(d.error){$('err').textContent=d.error;return}window.open(d.url,'_blank');location.reload()};list();draw();
+$('go').disabled=true;const w=window.open('','_blank');  /* open the receipt tab now so the browser does not block it */
+try{const r=await fetch('/pos/checkout',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({customer:$('cust').value,items:l,method:$('meth').value,paid:$('paid').value})});const d=await r.json();
+if(d.error){$('err').textContent=d.error;w&&w.close();return}
+try{localStorage.setItem('ht_paper',$('paper').value)}catch(e){}
+const u=d.url+'?w='+$('paper').value;if(w)w.location=u;else window.open(u,'_blank');location.reload()}
+catch(e){$('err').textContent='Network problem. Please try again.';w&&w.close()}finally{$('go').disabled=false}};
+$('meth').onchange=chg;$('paid').oninput=chg;try{const pp=localStorage.getItem('ht_paper');if(pp)$('paper').value=pp}catch(e){}
+list();draw();
 </script>{% endblock %}

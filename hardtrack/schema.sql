@@ -5,3 +5,9 @@ create table if not exists sales(id serial primary key,shop_id int references sh
 create table if not exists sale_items(id serial primary key,sale_id int references sales(id) on delete cascade,product_id int,name text,qty numeric(14,2),price numeric(14,2));
 create table if not exists stock_movements(id serial primary key,shop_id int references shops(id) on delete cascade,product_id int references products(id) on delete cascade,change numeric(14,2),balance_after numeric(14,2),reason text,created_at timestamptz default now());
 create index if not exists i_prod on products(shop_id);create index if not exists i_sales on sales(shop_id,created_at);create index if not exists i_mv on stock_movements(product_id,created_at);
+
+alter table products add column if not exists batch_no text default '';
+alter table stock_movements add column if not exists batch_no text default '';
+alter table sales add column if not exists payment_method text;
+alter table sales add column if not exists amount_paid numeric(14,2);
+alter table sales add column if not exists served_by text default '';

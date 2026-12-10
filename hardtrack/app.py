@@ -1,20 +1,22 @@
 import os, io, csv, re
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 from functools import wraps
 import psycopg2, psycopg2.extras, psycopg2.errors
 from flask import Flask, g, request, session, redirect, url_for, render_template, flash, jsonify, send_file, Response
 from werkzeug.security import generate_password_hash, check_password_hash
-from reportlab.lib.pagesizes import A4
-from reportlab.lib import colors
-from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
-from reportlab.lib.styles import getSampleStyleSheet
 from openpyxl import load_workbook
 from dotenv import load_dotenv
+import pdfs
 load_dotenv()
 app = Flask(__name__)
 app.secret_key = os.environ.get("SECRET_KEY", "dev-change-me")
 CREDIT = "Built and powered by Emtrixz Technology"
-BROWN = colors.HexColor("#7A5238"); DARK = colors.HexColor("#0D0A08")
-COLS = ["name", "brand", "bar_number", "spec", "unit", "cost_price", "selling_price", "stock_balance", "reorder_level"]
+TZ = ZoneInfo(os.environ.get("SHOP_TZ", "Africa/Kampala"))  # receipts and reports show local shop time, not UTC
+def local(dt):
+    """Convert a database timestamp to shop-local time."""
+    return dt.astimezone(TZ) if getattr(dt, "tzinfo", None) else dt
+COLS = ["name", "brand", "bar_number", "batch_no", "spec", "unit", "cost_price", "selling_price", "stock_balance", "reorder_level"]
 
 class DbConfigError(Exception):
     """DATABASE_URL is missing or is not a real Postgres connection string."""
@@ -76,6 +78,8 @@ def login_required(f):
         if "shop_id" not in session: return redirect(url_for("login"))
         return f(*a, **k)
     return w
+@app.template_filter("local")
+def _local_filter(dt): return local(dt).strftime("%Y-%m-%d %H:%M") if dt else ""
 @app.context_processor
 def ctx(): return dict(CREDIT=CREDIT, cur=session.get("currency", "UGX"), shop_name=session.get("shop_name"))
 def sid(): return session["shop_id"]
@@ -128,36 +132,89 @@ def dashboard():
              count(*) filter (where stock_balance<=0) out from products where shop_id=%s""", (sid(),), True)
     today = q("select coalesce(sum(total),0) t, count(*) c from sales where shop_id=%s and created_at::date=current_date", (sid(),), True)
     alerts = q("select * from products where shop_id=%s and stock_balance<=reorder_level order by stock_balance limit 8", (sid(),))
-    return render_template("dashboard.html", k=k, today=today, alerts=alerts)
+    mo = q("""select coalesce(sum(total) filter (where created_at>=date_trunc('month',now())),0) cur,
+              coalesce(sum(total) filter (where created_at>=date_trunc('month',now())-interval '1 month'
+                                          and created_at<date_trunc('month',now())),0) prev
+              from sales where shop_id=%s""", (sid(),), True)
+    return render_template("dashboard.html", k=k, today=today, alerts=alerts, mo=mo)
+
+def _months(n):
+    """Last n (year, month) pairs, oldest first, ending with the current month."""
+    t = date.today(); y, m = t.year, t.month; out = []
+    for _ in range(n):
+        out.append((y, m)); m -= 1
+        if m == 0: y, m = y - 1, 12
+    return out[::-1]
+def _brand(col="brand"): return f"coalesce(nullif(trim({col}),''),'Unbranded')"
+@app.route("/api/dashboard")
+@login_required
+def api_dashboard():
+    n = request.args.get("months", 6, type=int); n = n if n in (6, 12) else 6
+    ms = _months(n); keys = [f"{y}-{m:02d}" for y, m in ms]
+    labels = [date(y, m, 1).strftime("%b %y" if n == 12 else "%b") for y, m in ms]
+    rows = q("""select to_char(s.created_at,'YYYY-MM') k, i.name n, sum(i.qty*i.price) rev, sum(i.qty*coalesce(p.cost_price,0)) cogs
+                from sale_items i join sales s on s.id=i.sale_id left join products p on p.id=i.product_id
+                where s.shop_id=%s and s.created_at>=%s group by 1,2""", (sid(), date(ms[0][0], ms[0][1], 1)))
+    rev = {k: 0.0 for k in keys}; cogs = dict(rev); by = {}
+    for r in rows:
+        if r["k"] not in rev: continue
+        v = float(r["rev"]); rev[r["k"]] += v; cogs[r["k"]] += float(r["cogs"])
+        by.setdefault(r["n"], {k: 0.0 for k in keys})[r["k"]] += v
+    top = sorted(by, key=lambda x: -sum(by[x].values()))[:5]
+    stack = [dict(label=x, data=[round(by[x][k]) for k in keys]) for x in top]
+    other = [round(sum(by[x][k] for x in by if x not in top)) for k in keys]
+    if any(other): stack.append(dict(label="Other", data=other))
+    bv = q(f"""select {_brand()} b, sum(stock_balance*cost_price) v from products where shop_id=%s
+               group by 1 having sum(stock_balance*cost_price)>0 order by 2 desc""", (sid(),))
+    bl = [x["b"] for x in bv[:7]]; bd = [round(float(x["v"])) for x in bv[:7]]
+    if len(bv) > 7: bl.append("Other"); bd.append(round(sum(float(x["v"]) for x in bv[7:])))
+    st = q(f"""select {_brand()} b,
+               count(*) filter (where stock_balance>0 and stock_balance>reorder_level) healthy,
+               count(*) filter (where stock_balance>0 and stock_balance<=reorder_level) low,
+               count(*) filter (where stock_balance<=0) outs
+               from products where shop_id=%s group by 1 order by count(*) desc, 1 limit 8""", (sid(),))
+    t = q("""select count(*) n, count(*) filter (where stock_balance>0 and stock_balance>reorder_level) h,
+             count(*) filter (where stock_balance>0 and stock_balance<=reorder_level) l,
+             count(*) filter (where stock_balance<=0) o from products where shop_id=%s""", (sid(),), True)
+    pc = lambda x: round(x * 100 / t["n"], 1) if t["n"] else 0
+    tr, tc = sum(rev.values()), sum(cogs.values())
+    return jsonify(months=labels, revenue=[round(rev[k]) for k in keys], cogs=[round(cogs[k]) for k in keys],
+                   brands=dict(labels=bl, data=bd), stack=stack,
+                   status=dict(labels=[x["b"] for x in st], healthy=[x["healthy"] for x in st], low=[x["low"] for x in st], out=[x["outs"] for x in st]),
+                   gauges=dict(healthy=pc(t["h"]), low=pc(t["l"]), out=pc(t["o"]), margin=round((tr - tc) * 100 / tr, 1) if tr else 0))
 
 # ---------- inventory ----------
-def move(pid, change, bal, reason):
-    q("insert into stock_movements(shop_id,product_id,change,balance_after,reason) values(%s,%s,%s,%s,%s)", (sid(), pid, change, bal, reason))
-def ingest(rows):
+def move(pid, change, bal, reason, batch=""):
+    q("insert into stock_movements(shop_id,product_id,change,balance_after,reason,batch_no) values(%s,%s,%s,%s,%s,%s)", (sid(), pid, change, bal, reason, batch))
+def ingest(rows, src="upload"):
     add = rest = 0; errs = []
     for i, r in enumerate(rows, 2):
         r = {str(k).strip().lower(): ("" if v is None else str(v).strip()) for k, v in r.items() if k}
         if not r.get("name"): errs.append(f"Row {i}: missing name"); continue
         qty = num(r.get("stock_balance"))
         if qty < 0: errs.append(f"Row {i}: negative stock"); continue
+        batch = r.get("batch_no", "").strip()
         ex = q("select id,stock_balance from products where shop_id=%s and lower(name)=lower(%s) and bar_number=%s",
                (sid(), r["name"], r.get("bar_number", "")), True)
         if ex:
             nb = float(ex["stock_balance"]) + qty
-            q("update products set stock_balance=%s,cost_price=%s,selling_price=%s where id=%s", (nb, num(r.get("cost_price")), num(r.get("selling_price")), ex["id"]))
-            move(ex["id"], qty, nb, "Restock (upload)"); rest += 1
+            batch = batch or f"B{date.today():%y%m%d}-{ex['id']}"  # auto batch id when none is supplied
+            q("update products set stock_balance=%s,cost_price=%s,selling_price=%s,batch_no=%s where id=%s", (nb, num(r.get("cost_price")), num(r.get("selling_price")), batch, ex["id"]))
+            move(ex["id"], qty, nb, f"Restock ({src})", batch); rest += 1
         else:
-            p = q("""insert into products(shop_id,name,brand,bar_number,spec,unit,cost_price,selling_price,stock_balance,reorder_level)
-                     values(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) returning id""",
-                  (sid(), r["name"], r.get("brand", ""), r.get("bar_number", ""), r.get("spec", ""), r.get("unit") or "pcs",
+            p = q("""insert into products(shop_id,name,brand,bar_number,batch_no,spec,unit,cost_price,selling_price,stock_balance,reorder_level)
+                     values(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) returning id""",
+                  (sid(), r["name"], r.get("brand", ""), r.get("bar_number", ""), batch, r.get("spec", ""), r.get("unit") or "pcs",
                    num(r.get("cost_price")), num(r.get("selling_price")), qty, num(r.get("reorder_level"), 5)), True)
-            move(p["id"], qty, qty, "Opening stock"); add += 1
+            if not batch:
+                batch = f"B{date.today():%y%m%d}-{p['id']}"; q("update products set batch_no=%s where id=%s", (batch, p["id"]))
+            move(p["id"], qty, qty, "Opening stock", batch); add += 1
     db().commit(); return add, rest, errs
 @app.route("/inventory", methods=["GET", "POST"])
 @login_required
 def inventory():
     if request.method == "POST":
-        a, r, e = ingest([request.form.to_dict()]); flash("Item saved." if not e else e[0])
+        a, r, e = ingest([request.form.to_dict()], "manual"); flash("Item saved." if not e else e[0])
         return redirect(url_for("inventory"))
     items = q("select * from products where shop_id=%s order by name", (sid(),))
     return render_template("inventory.html", items=items)
@@ -181,52 +238,46 @@ def upload():
 @app.route("/inventory/template")
 @login_required
 def template_csv():
-    s = ",".join(COLS) + "\nPPR Pipe,Crown,BAR-001,20mm x 6m,pcs,12000,18000,50,10\nPaint Emulsion,Sadolin,BT-204,20L,liters,85000,120000,12,3\n"
+    s = ",".join(COLS) + "\nPPR Pipe,Crown,BAR-001,BATCH-2412A,20mm x 6m,pcs,12000,18000,50,10\nPaint Emulsion,Sadolin,BT-204,BATCH-2412B,20L,liters,85000,120000,12,3\n"
     return Response(s, mimetype="text/csv", headers={"Content-Disposition": "attachment; filename=hardtrack_template.csv"})
 
 # ---------- PDFs ----------
-def build_pdf(title, flow, shop=None):
-    buf = io.BytesIO(); st = getSampleStyleSheet()
-    def deco(c, d):
-        c.saveState(); c.setFillColor(DARK); c.rect(0, A4[1] - 60, A4[0], 60, fill=1, stroke=0)
-        c.setFillColor(colors.white); c.setFont("Helvetica-Bold", 20); c.drawString(36, A4[1] - 38, "Hard")
-        c.setFillColor(colors.HexColor("#B07A50")); c.drawString(36 + c.stringWidth("Hard", "Helvetica-Bold", 20), A4[1] - 38, "Track")
-        c.setFillColor(colors.white); c.setFont("Helvetica", 9); c.drawRightString(A4[0] - 36, A4[1] - 30, shop or session.get("shop_name", ""))
-        c.drawRightString(A4[0] - 36, A4[1] - 44, CREDIT); c.setFillColor(colors.grey); c.setFont("Helvetica", 8)
-        c.drawCentredString(A4[0] / 2, 20, f"{CREDIT}  |  Page {d.page}"); c.restoreState()
-    doc = SimpleDocTemplate(buf, pagesize=A4, topMargin=80, bottomMargin=44, leftMargin=36, rightMargin=36)
-    doc.build([Paragraph(title, st["Title"])] + flow, onFirstPage=deco, onLaterPages=deco); buf.seek(0); return buf
-def tbl(data, widths=None):
-    t = Table(data, colWidths=widths, repeatRows=1)
-    t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), BROWN), ("TEXTCOLOR", (0, 0), (-1, 0), colors.white), ("FONTSIZE", (0, 0), (-1, -1), 8),
-        ("GRID", (0, 0), (-1, -1), .3, colors.HexColor("#CDBFB4")), ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#FAF8F5")])]))
-    return t
-def receipt_pdf(sale, items):
-    shop = q("select * from shops where id=%s", (sid(),), True); st = getSampleStyleSheet(); c = shop["currency"]
-    fl = [Paragraph(f"{shop['name']}<br/>{shop['address'] or ''} | Tel: {shop['phone'] or ''}", st["Normal"]), Spacer(1, 8),
-          Paragraph(f"Receipt {sale['receipt_no']} | {sale['created_at']:%Y-%m-%d %H:%M} | Customer: {sale['customer'] or 'Walk-in'}", st["Normal"]), Spacer(1, 10),
-          tbl([["Item", "Qty", f"Price ({c})", f"Total ({c})"]] + [[i["name"], f"{i['qty']:g}", f"{i['price']:,.0f}", f"{i['qty'] * i['price']:,.0f}"] for i in items], [260, 50, 100, 100]),
-          Spacer(1, 10), Paragraph(f"<b>TOTAL: {c} {sale['total']:,.0f}</b>", st["Heading3"]), Paragraph("Thank you for shopping with us.", st["Normal"])]
-    return build_pdf("Sales Receipt", fl, shop["name"])
+def shop_row(): return q("select * from shops where id=%s", (sid(),), True)
+def me():
+    u = q("select owner_name from users where id=%s", (session.get("user_id"),), True)
+    return (u or {}).get("owner_name") or ""
+def receipt_pdf(sale, items, width_mm=80):
+    return pdfs.receipt(shop_row(), sale, items, width_mm)
 @app.route("/inventory/export.pdf")
 @login_required
 def export_all():
-    it = q("select * from products where shop_id=%s order by name", (sid(),)); c = session["currency"]
-    rows = [["Item", "Brand", "Bar#", "Spec", "Unit", "Cost", "Price", "Stock", "Value"]] + [[p["name"], p["brand"], p["bar_number"], p["spec"], p["unit"],
-            f"{p['cost_price']:,.0f}", f"{p['selling_price']:,.0f}", f"{p['stock_balance']:g}", f"{p['stock_balance'] * p['cost_price']:,.0f}"] for p in it]
-    tot = sum(p["stock_balance"] * p["cost_price"] for p in it)
-    buf = build_pdf("Stock Valuation Report", [tbl(rows), Spacer(1, 10), Paragraph(f"<b>Total stock value: {c} {tot:,.0f}</b>", getSampleStyleSheet()["Heading3"])])
-    return send_file(buf, mimetype="application/pdf", as_attachment=True, download_name="hardtrack_all_stock.pdf")
+    items = q("select * from products where shop_id=%s order by lower(name)", (sid(),))
+    last_in = {r["product_id"]: local(r["d"]) for r in q(
+        "select product_id, max(created_at) d from stock_movements where shop_id=%s and change>0 group by 1", (sid(),))}
+    buf = pdfs.stock_report(shop_row(), items, last_in, local(datetime.now(TZ)), me())
+    return send_file(buf, mimetype="application/pdf", download_name=f"HardTrack_Stock_Report_{date.today():%Y-%m-%d}.pdf")
 @app.route("/inventory/<int:pid>/pdf")
 @login_required
 def export_one(pid):
     p = q("select * from products where id=%s and shop_id=%s", (pid, sid()), True)
     if not p: return "Not found", 404
-    mv = q("select * from stock_movements where product_id=%s order by created_at desc limit 100", (pid,)); st = getSampleStyleSheet()
-    fl = [Paragraph(f"<b>{p['name']}</b> - {p['brand']}<br/>Bar#: {p['bar_number']} | Spec: {p['spec']} | Unit: {p['unit']}<br/>Cost: {p['cost_price']:,.0f} | Price: {p['selling_price']:,.0f} | "
-          f"Balance: {p['stock_balance']:g} | Reorder: {p['reorder_level']:g}", st["Normal"]), Spacer(1, 12),
-          tbl([["Date", "Change", "Balance", "Reason"]] + [[f"{m['created_at']:%Y-%m-%d %H:%M}", f"{m['change']:+g}", f"{m['balance_after']:g}", m["reason"]] for m in mv])]
-    return send_file(build_pdf("Stock Card", fl), mimetype="application/pdf", as_attachment=True, download_name=f"stock_{pid}.pdf")
+    LIMIT = 400
+    mv = q("""select * from (select * from stock_movements where product_id=%s and shop_id=%s order by created_at desc, id desc limit %s) x
+              order by created_at, id""", (pid, sid(), LIMIT))
+    n_all = q("select count(*) n from stock_movements where product_id=%s and shop_id=%s", (pid, sid()), True)["n"]
+    for m in mv: m["created_at"] = local(m["created_at"])
+    tot = q("""select coalesce(sum(change) filter (where change>0),0) rec, coalesce(-sum(change) filter (where change<0),0) sold,
+               max(created_at) filter (where change>0) last_in, max(created_at) filter (where reason like 'Sale%%') last_sale,
+               coalesce(-sum(change) filter (where reason like 'Sale%%' and created_at>now()-interval '30 days'),0) sold30
+               from stock_movements where product_id=%s and shop_id=%s""", (pid, sid()), True)
+    bt = q("""select batch_no, min(created_at) first, (array_agg(reason order by created_at))[1] reason, sum(change) qty
+              from stock_movements where product_id=%s and shop_id=%s and change>0 group by batch_no order by min(created_at)""", (pid, sid()))
+    for b in bt: b["first"] = local(b["first"])
+    totals = dict(received=float(tot["rec"]), sold=float(tot["sold"]), last_in=local(tot["last_in"]) if tot["last_in"] else None,
+                  last_sale=local(tot["last_sale"]) if tot["last_sale"] else None, avg_daily=float(tot["sold30"]) / 30)
+    buf = pdfs.stock_card(shop_row(), p, mv, bt, totals, local(datetime.now(TZ)), me(), max(n_all - len(mv), 0))
+    safe = re.sub(r"[^A-Za-z0-9._-]+", "_", p["name"]).strip("_")[:40] or f"item_{pid}"
+    return send_file(buf, mimetype="application/pdf", download_name=f"HardTrack_Stock_Card_{safe}.pdf")
 
 # ---------- POS ----------
 @app.route("/pos")
@@ -254,20 +305,27 @@ def checkout():
             if not p or n <= 0: raise ValueError("Invalid item")
             if n > p["stock_balance"]: raise ValueError(f"Only {p['stock_balance']:g} {p['unit']} of {p['name']} in stock")
             rec.append((p, n)); total += n * float(p["selling_price"])
-        s = q("insert into sales(shop_id,customer,total) values(%s,%s,%s) returning id,created_at", (sid(), d.get("customer", "").strip(), total), True)
+        method = d.get("method") if d.get("method") in ("Cash", "Mobile Money", "Card", "Bank Transfer") else "Cash"
+        raw = str(d.get("paid", "")).strip()
+        paid = num(raw) if (method == "Cash" and raw) else total      # only cash needs an amount received / change
+        if paid + 0.005 < total: raise ValueError("Amount received is less than the total.")
+        served = me()
+        s = q("insert into sales(shop_id,customer,total,payment_method,amount_paid,served_by) values(%s,%s,%s,%s,%s,%s) returning id,created_at",
+              (sid(), d.get("customer", "").strip(), total, method, paid, served), True)
         no = f"HT-{s['id']:06d}"; q("update sales set receipt_no=%s where id=%s", (no, s["id"]))
         for p, n in rec:
             nb = float(p["stock_balance"]) - n
             q("update products set stock_balance=%s where id=%s", (nb, p["id"]))
             q("insert into sale_items(sale_id,product_id,name,qty,price) values(%s,%s,%s,%s,%s)", (s["id"], p["id"], f"{p['name']} {p['spec']}".strip(), n, p["selling_price"]))
             move(p["id"], -n, nb, f"Sale {no}")
-        sale = dict(id=s["id"], receipt_no=no, customer=d.get("customer", ""), total=total, created_at=s["created_at"])
+        sale = dict(id=s["id"], receipt_no=no, customer=d.get("customer", ""), total=total, created_at=local(s["created_at"]),
+                    payment_method=method, amount_paid=paid, served_by=served)
         its = q("select * from sale_items where sale_id=%s", (s["id"],))
         for i in its: i["qty"] = float(i["qty"]); i["price"] = float(i["price"])
         buf = receipt_pdf(sale, its); url = upload_pdf(buf, f"{sid()}/{no}.pdf")
         if url: q("update sales set pdf_url=%s where id=%s", (url, s["id"]))
         db().commit()
-        return jsonify(url=url or url_for("receipt_pdf_route", sid_=s["id"]), receipt=no)
+        return jsonify(url=url_for("receipt_pdf_route", sid_=s["id"]), receipt=no, change=round(paid - total, 2))
     except ValueError as e:
         db().rollback(); return jsonify(error=str(e)), 400
     except Exception as e:
@@ -281,28 +339,49 @@ def receipts():
 def receipt_pdf_route(sid_):
     s = q("select * from sales where id=%s and shop_id=%s", (sid_, sid()), True)
     if not s: return "Not found", 404
-    if s["pdf_url"]: return redirect(s["pdf_url"])
-    its = q("select * from sale_items where sale_id=%s", (sid_,))
+    w = request.args.get("w", 80, type=int); w = w if w in (58, 80) else 80     # paper roll width in mm
+    its = q("select * from sale_items where sale_id=%s order by id", (sid_,))
     for i in its: i["qty"] = float(i["qty"]); i["price"] = float(i["price"])
-    s["total"] = float(s["total"])
-    return send_file(receipt_pdf(s, its), mimetype="application/pdf", download_name=f"{s['receipt_no']}.pdf")
+    s["total"] = float(s["total"]); s["created_at"] = local(s["created_at"])
+    return send_file(receipt_pdf(s, its, w), mimetype="application/pdf", download_name=f"{s['receipt_no']}_{w}mm.pdf")
 
 # ---------- analytics ----------
 @app.route("/analytics")
 @login_required
 def analytics():
-    return render_template("analytics.html", items=q("select id,name,brand,spec from products where shop_id=%s order by name", (sid(),)))
+    items = q("select id,name,brand,spec from products where shop_id=%s order by name", (sid(),))
+    top = q("""select i.product_id from sale_items i join sales s on s.id=i.sale_id where s.shop_id=%s and i.product_id is not null
+               and s.created_at>now()-interval '30 days' group by 1 order by sum(i.qty) desc limit 1""", (sid(),), True)
+    return render_template("analytics.html", items=items, top=top["product_id"] if top else None)
 @app.route("/api/analytics/<int:pid>")
 @login_required
 def api_analytics(pid):
-    p = q("select name,stock_balance,unit from products where id=%s and shop_id=%s", (pid, sid()), True)
+    p = q("select name,brand,spec,stock_balance,unit,reorder_level,cost_price,selling_price from products where id=%s and shop_id=%s", (pid, sid()), True)
     if not p: return jsonify(error="Not found"), 404
-    j = "from sale_items i join sales s on s.id=i.sale_id where i.product_id=%s and s.shop_id=%s"
-    daily = q(f"select s.created_at::date d, sum(i.qty) u {j} and s.created_at>now()-interval '30 days' group by 1 order by 1", (pid, sid()))
-    weekly = q(f"select date_trunc('week',s.created_at)::date d, sum(i.qty) u {j} and s.created_at>now()-interval '12 weeks' group by 1 order by 1", (pid, sid()))
-    hist = q("select created_at::date d,(array_agg(balance_after order by created_at desc))[1] b from stock_movements where product_id=%s group by 1 order by 1 limit 60", (pid,))
-    f = lambda r, k: [float(x[k]) for x in r]
-    return jsonify(name=p["name"], balance=float(p["stock_balance"]), unit=p["unit"],
-                   daily=dict(labels=[str(x["d"]) for x in daily], data=f(daily, "u")), weekly=dict(labels=[str(x["d"]) for x in weekly], data=f(weekly, "u")),
-                   history=dict(labels=[str(x["d"]) for x in hist], data=f(hist, "b")))
+    today = date.today()
+    days = [today - timedelta(days=n) for n in range(29, -1, -1)]
+    dm = {r["d"]: (float(r["u"]), float(r["r"])) for r in q(
+        """select s.created_at::date d, sum(i.qty) u, sum(i.qty*i.price) r from sale_items i join sales s on s.id=i.sale_id
+           where i.product_id=%s and s.shop_id=%s and s.created_at>=%s group by 1""", (pid, sid(), days[0]))}
+    du = [dm.get(d, (0.0, 0.0))[0] for d in days]; dr = [dm.get(d, (0.0, 0.0))[1] for d in days]
+    avg7 = [round(sum(du[max(0, i - 6):i + 1]) / len(du[max(0, i - 6):i + 1]), 2) for i in range(len(du))]
+    monday = today - timedelta(days=today.weekday())
+    weeks = [monday - timedelta(weeks=n) for n in range(11, -1, -1)]
+    wm = {r["w"]: float(r["u"]) for r in q(
+        """select date_trunc('week',s.created_at)::date w, sum(i.qty) u from sale_items i join sales s on s.id=i.sale_id
+           where i.product_id=%s and s.shop_id=%s and s.created_at>=%s group by 1""", (pid, sid(), weeks[0]))}
+    hist = q("""select * from (select created_at::date d,(array_agg(balance_after order by created_at desc))[1] b
+                from stock_movements where product_id=%s group by 1 order by 1 desc limit 60) x order by d""", (pid,))
+    mix = q("""select case when reason like 'Sale%%' then 'Sales' when reason like 'Restock%%' then 'Restock'
+               when reason like 'Opening%%' then 'Opening stock' else 'Other' end r, sum(abs(change)) u
+               from stock_movements where product_id=%s group by 1 order by 2 desc""", (pid,))
+    bal = float(p["stock_balance"]); sold = sum(du); price = float(p["selling_price"]); cost = float(p["cost_price"])
+    avg = sold / 30
+    return jsonify(name=p["name"], balance=bal, unit=p["unit"], reorder=float(p["reorder_level"]),
+                   kpi=dict(sold30=sold, rev30=sum(dr), avg_day=round(avg, 2), cover=round(bal / avg, 1) if avg > 0 else None,
+                            margin=round((price - cost) * 100 / price, 1) if price else 0),
+                   daily=dict(labels=[d.strftime("%d %b") for d in days], units=du, revenue=dr, avg7=avg7),
+                   weekly=dict(labels=[w.strftime("%d %b") for w in weeks], data=[wm.get(w, 0.0) for w in weeks]),
+                   history=dict(labels=[x["d"].strftime("%d %b") for x in hist], data=[float(x["b"]) for x in hist]),
+                   mix=dict(labels=[x["r"] for x in mix], data=[float(x["u"]) for x in mix]))
 if __name__ == "__main__": app.run(debug=True)

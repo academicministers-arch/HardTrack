@@ -1,10 +1,65 @@
-{% extends "base.html" %}{% block c %}<h1 class="brownh">Analytics</h1><p class="sub">Pick a product to see how it sells and how its stock moves.</p>
-<div class="card"><select id="p"><option value="">Select a product</option>{% for i in items %}<option value="{{ i.id }}">{{ i.name }} {{ i.brand }} {{ i.spec }}</option>{% endfor %}</select></div>
-<div class="grid"><div class="card"><h2>Units sold, daily (30 days)</h2><canvas id="c1"></canvas></div><div class="card"><h2>Units sold, weekly (12 weeks)</h2><canvas id="c2"></canvas></div></div>
-<div class="card"><h2>Stock balance history</h2><canvas id="c3" height="90"></canvas></div>{% endblock %}
-{% block js %}<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script><script>
-Chart.defaults.color='#a79b91';Chart.defaults.borderColor='#2e2219';const ch={};
-function draw(id,type,s,label,color){ch[id]&&ch[id].destroy();ch[id]=new Chart(document.getElementById(id),{type,data:{labels:s.labels,datasets:[{label,data:s.data,backgroundColor:color+'cc',borderColor:color,tension:.3,fill:type=='line'}]},options:{plugins:{legend:{display:false}}}})}
-document.getElementById('p').onchange=async e=>{if(!e.target.value)return;const d=await (await fetch('/api/analytics/'+e.target.value)).json();
-draw('c1','bar',d.daily,'Units','#b07a50');draw('c2','bar',d.weekly,'Units','#7a5238');draw('c3','line',d.history,'Balance','#f3eee9')};
-</script>{% endblock %}
+{% extends "base.html" %}{% block c %}<h1 class="brownh">Analytics</h1><p class="sub">Pick a product to see how it sells and how its stock moves. Hover for details, click legend items to hide or show them.</p>
+<div class="card"><select id="p"><option value="">Select a product</option>{% for i in items %}<option value="{{ i.id }}"{{ ' selected' if i.id == top }}>{{ i.name }} {{ i.brand }} {{ i.spec }}</option>{% endfor %}</select></div>
+<div id="out" hidden>
+<div class="kpis" id="ak"></div>
+<div class="dash">
+<div class="card c8"><h2>Units sold <em>last 30 days</em></h2><div class="cw"><canvas id="c1"></canvas><div class="nodata">No sales of this product in the last 30 days.</div></div></div>
+<div class="card c4"><h2>Stock level</h2><div class="cw" style="height:200px"><canvas id="gs"></canvas></div><div class="cap" id="gcap"></div></div>
+<div class="card c6"><h2>Units sold <em>weekly, 12 weeks</em></h2><div class="cw"><canvas id="c2"></canvas><div class="nodata">No sales of this product in the last 12 weeks.</div></div></div>
+<div class="card c6 hl"><h2>Where the stock went <em>units moved, all time</em></h2><div class="cw"><canvas id="c4"></canvas><div class="nodata">No stock movements yet.</div></div></div>
+<div class="card c12"><h2>Stock balance history <em>last 60 active days</em></h2><div class="cw"><canvas id="c3"></canvas><div class="nodata">No stock history yet.</div></div></div>
+</div></div>
+<div class="card" id="hint" hidden><p class="sub" style="margin:0">Add a product in Inventory to see its analytics.</p></div>{% endblock %}
+
+{% block js %}<script>window.HT_CUR={{ cur|tojson }};</script>
+{% raw %}<script>
+const sel=document.getElementById('p');
+function kpi(l,v,cls,extra){return '<div class="card kpi '+(cls||'')+'"><span class="kl">'+l+'</span><span class="kv">'+v+'</span>'+(extra||'')+'</div>'}
+async function show(id){
+ if(!id){document.getElementById('out').hidden=true;return}
+ const r=await fetch('/api/analytics/'+id);if(!r.ok)return;const d=await r.json();const P=HT.pal,u=d.unit||'';
+ document.getElementById('out').hidden=false;
+ const k=d.kpi,low=d.balance<=0?'bad':(d.balance<=d.reorder?'warn':'good');
+ document.getElementById('ak').innerHTML=
+  kpi('On hand',HT.num(d.balance)+' '+u,low)+kpi('Sold, 30 days',HT.num(k.sold30)+' '+u)+kpi('Revenue, 30 days',HT.money(k.rev30))+
+  kpi('Average per day',HT.num(k.avg_day))+kpi('Days of cover',k.cover===null?'n/a':HT.num(k.cover),k.cover!==null&&k.cover<7?'warn':'')+kpi('Unit margin',HT.num(k.margin)+'%');
+
+ /* daily bars + 7-day average + revenue (hidden until toggled) */
+ HT.empty('c1',!d.daily.units.some(v=>v>0));
+ HT.mk('c1',{type:'bar',data:{labels:d.daily.labels,datasets:[
+  {type:'bar',label:'Units sold',data:d.daily.units,backgroundColor:P[0]+'cc',borderColor:P[0],borderWidth:1,borderRadius:3,yAxisID:'y',order:2},
+  {type:'line',label:'7-day average',data:d.daily.avg7,borderColor:P[1],backgroundColor:P[1],tension:.35,pointRadius:0,pointHoverRadius:5,borderWidth:2.5,yAxisID:'y',order:1},
+  {type:'line',label:'Revenue',data:d.daily.revenue,borderColor:P[3],backgroundColor:P[3],tension:.35,pointRadius:0,pointHoverRadius:5,borderWidth:2,yAxisID:'y2',hidden:true,order:0}]},
+  options:{interaction:{mode:'index',intersect:false},
+   scales:{x:{grid:{display:false},ticks:{maxTicksLimit:10}},y:{beginAtZero:true,title:{display:true,text:'Units'}},
+    y2:{display:'auto',position:'right',beginAtZero:true,grid:{display:false},ticks:{callback:v=>HT.short(v)}}},
+   plugins:{legend:{position:'bottom'},tooltip:{callbacks:{label:c=>' '+c.dataset.label+': '+(c.dataset.yAxisID==='y2'?HT.money(c.parsed.y):HT.num(c.parsed.y))}}}}});
+
+ /* stock gauge: balance against 3x reorder level */
+ const cap=d.reorder>0?d.reorder*3:Math.max(d.balance,1),pct=d.balance<=0?0:Math.min(100,d.balance*100/cap);
+ HT.gauge('gs',pct,d.balance<=0?'#e04848':d.balance<=d.reorder?'#e0a030':'#3fbf6a');
+ document.getElementById('gcap').textContent=HT.num(d.balance)+' '+u+' on hand · reorder at '+HT.num(d.reorder);
+
+ /* weekly */
+ HT.empty('c2',!d.weekly.data.some(v=>v>0));
+ HT.mk('c2',{type:'bar',data:{labels:d.weekly.labels,datasets:[{label:'Units sold',data:d.weekly.data,backgroundColor:P[4]+'cc',borderColor:P[4],borderWidth:1,borderRadius:4}]},
+  options:{scales:{x:{grid:{display:false},title:{display:true,text:'Week starting'}},y:{beginAtZero:true}},plugins:{legend:{display:false}}}});
+
+ /* movement mix */
+ HT.empty('c4',!d.mix.data.length);
+ const MC={'Sales':P[0],'Restock':P[2],'Opening stock':P[3],'Other':P[8]};
+ HT.mk('c4',{type:'doughnut',data:{labels:d.mix.labels,datasets:[{data:d.mix.data,backgroundColor:d.mix.labels.map(l=>MC[l]||P[5]),borderColor:'#15100d',borderWidth:2,hoverOffset:12}]},
+  options:{cutout:'58%',layout:{padding:10},plugins:{legend:{position:'right'},tooltip:{callbacks:{label:c=>{
+   const t=c.dataset.data.reduce((a,b,i)=>a+(c.chart.getDataVisibility(i)?b:0),0);
+   return ' '+c.label+': '+HT.num(c.parsed)+' '+u+' ('+(c.parsed*100/t).toFixed(1)+'%)'}}}}}});
+
+ /* balance history + reorder line */
+ HT.empty('c3',!d.history.data.length);
+ HT.mk('c3',{type:'line',data:{labels:d.history.labels,datasets:[
+  {label:'Balance',data:d.history.data,borderColor:P[0],backgroundColor:P[0]+'33',fill:true,stepped:'before',pointRadius:2,pointHoverRadius:6,borderWidth:2.5},
+  {label:'Reorder level',data:d.history.labels.map(()=>d.reorder),borderColor:'#e04848',borderDash:[6,5],pointRadius:0,borderWidth:1.5,fill:false}]},
+  options:{interaction:{mode:'index',intersect:false},scales:{x:{grid:{display:false},ticks:{maxTicksLimit:12}},y:{beginAtZero:true}},plugins:{legend:{position:'bottom'}}}});
+}
+sel.onchange=e=>show(e.target.value);
+if(sel.options.length>1){if(!sel.value)sel.selectedIndex=1;show(sel.value)}else{document.getElementById('hint').hidden=false}
+</script>{% endraw %}{% endblock %}

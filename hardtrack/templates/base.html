@@ -5,4 +5,37 @@
 <a href="{{ url_for('logout') }}">Log out</a></nav><main class="main">
 {% with m=get_flashed_messages() %}{% for x in m %}<div class="flash">{{ x }}</div>{% endfor %}{% endwith %}
 {% block c %}{% endblock %}<div class="foot">{{ CREDIT }}</div></main></div>
-{% else %}{% block a %}{% endblock %}{% endif %}{% block js %}{% endblock %}</body></html>
+{% else %}{% block a %}{% endblock %}{% endif %}{% if request.endpoint in ('dashboard','analytics') %}<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+{% raw %}<script>
+/* HardTrack shared chart theme + helpers */
+window.HT={
+ pal:['#b07a50','#e0a030','#3fbf6a','#4f8fd9','#c85a8a','#8c6bd1','#2fb5b0','#e04848','#d9c3a8'],
+ ink:'#f3eee9',mut:'#a79b91',grid:'rgba(167,155,145,.16)',track:'rgba(167,155,145,.18)',
+ money:function(v){return (window.HT_CUR||'')+' '+Math.round(v).toLocaleString()},
+ num:function(v){return Number(v).toLocaleString(undefined,{maximumFractionDigits:2})},
+ short:function(v){var a=Math.abs(v);return a>=1e9?+(v/1e9).toFixed(1)+'B':a>=1e6?+(v/1e6).toFixed(1)+'M':a>=1e3?+(v/1e3).toFixed(1)+'K':v},
+ charts:{},
+ mk:function(id,cfg){var o=HT.charts[id];if(o)o.destroy();return HT.charts[id]=new Chart(document.getElementById(id),cfg)},
+ empty:function(id,on){document.getElementById(id).closest('.cw').classList.toggle('empty',!!on)},
+ gauge:function(id,pct,color){
+  pct=Math.max(0,Math.min(100,+pct||0));
+  return HT.mk(id,{type:'doughnut',
+   data:{labels:['Value','Remaining'],datasets:[{data:[pct,100-pct],backgroundColor:[color,HT.track],borderWidth:0,borderRadius:3,hoverOffset:0}]},
+   options:{rotation:-90,circumference:180,cutout:'74%',layout:{padding:{top:4,bottom:30}},animation:{duration:900},
+    plugins:{legend:{display:false},tooltip:{filter:function(i){return i.dataIndex===0},callbacks:{label:function(){return ' '+pct.toFixed(1)+'%'}}}}},
+   plugins:[{id:'needle',afterDatasetsDraw:function(c){
+    var a=c.getDatasetMeta(0).data[0],x=c.ctx;if(!a)return;
+    x.save();x.translate(a.x,a.y);x.rotate(a.endAngle);
+    x.beginPath();x.moveTo(0,-3);x.lineTo(a.outerRadius*.92,0);x.lineTo(0,3);x.closePath();x.fillStyle=HT.ink;x.fill();x.restore();
+    x.save();x.beginPath();x.arc(a.x,a.y,6,0,Math.PI*2);x.fillStyle=HT.ink;x.fill();
+    x.font='700 18px "Segoe UI",system-ui,sans-serif';x.textAlign='center';x.textBaseline='top';x.fillStyle=color;
+    x.fillText(pct%1?pct.toFixed(1)+'%':pct+'%',a.x,a.y+10);x.restore()}}]})
+ }
+};
+Chart.defaults.color=HT.mut;Chart.defaults.borderColor=HT.grid;Chart.defaults.maintainAspectRatio=false;
+Chart.defaults.font.family='"Segoe UI",system-ui,sans-serif';Chart.defaults.font.size=12;
+Chart.defaults.plugins.legend.labels.usePointStyle=true;Chart.defaults.plugins.legend.labels.boxWidth=8;Chart.defaults.plugins.legend.labels.padding=14;
+var T=Chart.defaults.plugins.tooltip;T.backgroundColor='#0b0807';T.borderColor='#7a5238';T.borderWidth=1;T.padding=10;T.cornerRadius=8;T.titleColor=HT.ink;T.bodyColor=HT.ink;T.footerColor=HT.mut;
+Chart.defaults.animation.duration=800;
+</script>{% endraw %}{% endif %}
+{% block js %}{% endblock %}</body></html>

@@ -1,7 +1,79 @@
-{% extends "base.html" %}{% block c %}<h1 class="brownh">{{ shop_name }}</h1><p class="sub">Your shop at a glance.</p>
-<div class="grid"><div class="card kpi">{{ k.n }}<small>Products</small></div><div class="card kpi">{{ cur }} {{ '{:,.0f}'.format(k.val) }}<small>Stock value (cost)</small></div>
-<div class="card kpi">{{ cur }} {{ '{:,.0f}'.format(today.t) }}<small>Sales today ({{ today.c }})</small></div><div class="card kpi" style="color:var(--low)">{{ k.low }}<small>Low stock</small></div>
-<div class="card kpi" style="color:var(--out)">{{ k.out }}<small>Out of stock</small></div></div>
+{% extends "base.html" %}{% block c %}
+<div class="dh"><div><h1 class="brownh">{{ shop_name }}</h1><p class="sub">Your shop at a glance. Hover for details, click legend items to hide or show them.</p></div>
+<div class="seg" id="range"><button data-m="6" class="on">6 months</button><button data-m="12">12 months</button></div></div>
+
+<div class="kpis">
+<div class="card kpi"><span class="kl">Products</span><span class="kv">{{ k.n }}</span></div>
+<div class="card kpi"><span class="kl">Stock value (cost)</span><span class="kv">{{ cur }} {{ '{:,.0f}'.format(k.val) }}</span></div>
+<div class="card kpi good"><span class="kl">Sales today ({{ today.c }})</span><span class="kv">{{ cur }} {{ '{:,.0f}'.format(today.t) }}</span></div>
+<div class="card kpi"><span class="kl">Sales this month</span><span class="kv">{{ cur }} {{ '{:,.0f}'.format(mo.cur) }}</span>
+{% if mo.prev > 0 %}{% set d = (mo.cur - mo.prev) * 100 / mo.prev %}<span class="delta {{ 'up' if d >= 0 else 'down' }}">{{ '▲' if d >= 0 else '▼' }} {{ '{:,.1f}'.format(d|abs) }}% vs last month</span>{% endif %}</div>
+<div class="card kpi warn"><span class="kl">Low stock</span><span class="kv">{{ k.low }}</span></div>
+<div class="card kpi bad"><span class="kl">Out of stock</span><span class="kv">{{ k.out }}</span></div>
+</div>
+
+<div class="dash">
+<div class="card c4"><h2>Revenue vs cost of goods <em>by month</em></h2><div class="cw"><canvas id="radar"></canvas><div class="nodata">No sales in this period yet.<br>Make a sale at the Point of Sale.</div></div></div>
+<div class="card c4 hl"><h2>Stock value by brand <em>at cost</em></h2><div class="cw"><canvas id="pie"></canvas><div class="nodata">No stock value yet.<br>Add products with a cost price and stock.</div></div></div>
+<div class="card c4"><h2>Stock health</h2><div class="gauges">
+<div class="g"><div class="gw"><canvas id="g1"></canvas></div><span>Healthy stock</span></div>
+<div class="g"><div class="gw"><canvas id="g2"></canvas></div><span>Low stock</span></div>
+<div class="g"><div class="gw"><canvas id="g3"></canvas></div><span>Out of stock</span></div>
+<div class="g"><div class="gw"><canvas id="g4"></canvas></div><span>Gross margin</span></div></div></div>
+
+<div class="card c7"><h2>Top products <em>sales by month</em></h2><div class="cw tall"><canvas id="stack"></canvas><div class="nodata">No sales in this period yet.</div></div></div>
+<div class="card c5"><h2>Stock status by brand <em>number of products</em></h2><div class="cw tall"><canvas id="hbar"></canvas><div class="nodata">No products yet.<br>Add items in Inventory.</div></div></div>
+</div>
+
 <div class="card"><h2>Reorder alerts</h2>{% if alerts %}<div class="tw"><table><tr><th>Item</th><th>Spec</th><th>Balance</th><th>Status</th></tr>
 {% for p in alerts %}<tr><td>{{ p.name }}</td><td>{{ p.spec }}</td><td>{{ p.stock_balance }} {{ p.unit }}</td><td><span class="pill {{ 'out' if p.stock_balance<=0 else 'low' }}">{{ 'Out of stock' if p.stock_balance<=0 else 'Low' }}</span></td></tr>{% endfor %}</table></div>
 {% else %}<p class="sub">All items are healthy.</p>{% endif %}</div>{% endblock %}
+
+{% block js %}<script>window.HT_CUR={{ cur|tojson }};</script>
+{% raw %}<script>
+async function load(m){
+ const r=await fetch('/api/dashboard?months='+m);if(!r.ok)return;const d=await r.json();
+ const P=HT.pal;
+
+ /* radar: revenue vs cost of goods */
+ HT.empty('radar',!d.revenue.some(v=>v>0));
+ HT.mk('radar',{type:'radar',data:{labels:d.months,datasets:[
+  {label:'Revenue',data:d.revenue,borderColor:P[0],backgroundColor:P[0]+'44',pointBackgroundColor:P[0],borderWidth:2,pointRadius:3,pointHoverRadius:6},
+  {label:'Cost of goods',data:d.cogs,borderColor:P[3],backgroundColor:P[3]+'33',pointBackgroundColor:P[3],borderWidth:2,pointRadius:3,pointHoverRadius:6}]},
+  options:{scales:{r:{beginAtZero:true,angleLines:{color:HT.grid},grid:{color:HT.grid},pointLabels:{color:HT.mut,font:{size:11}},ticks:{display:false}}},
+   plugins:{legend:{position:'bottom'},tooltip:{callbacks:{label:c=>' '+c.dataset.label+': '+HT.money(c.parsed.r)}}}}});
+
+ /* pie: stock value by brand */
+ HT.empty('pie',!d.brands.data.length);
+ HT.mk('pie',{type:'pie',data:{labels:d.brands.labels,datasets:[{data:d.brands.data,backgroundColor:P,borderColor:'#15100d',borderWidth:2,hoverOffset:14}]},
+  options:{layout:{padding:12},plugins:{legend:{position:'right'},tooltip:{callbacks:{label:c=>{
+   const t=c.dataset.data.reduce((a,b,i)=>a+(c.chart.getDataVisibility(i)?b:0),0);
+   return ' '+c.label+': '+HT.money(c.parsed)+' ('+(c.parsed*100/t).toFixed(1)+'%)'}}}}}});
+
+ /* gauges */
+ HT.gauge('g1',d.gauges.healthy,'#3fbf6a');HT.gauge('g2',d.gauges.low,'#e0a030');
+ HT.gauge('g3',d.gauges.out,'#e04848');HT.gauge('g4',d.gauges.margin,'#4f8fd9');
+
+ /* stacked columns: top products by month */
+ HT.empty('stack',!d.stack.length);
+ HT.mk('stack',{type:'bar',data:{labels:d.months,datasets:d.stack.map((s,i)=>({label:s.label,data:s.data,backgroundColor:P[i%P.length],borderRadius:3,maxBarThickness:46}))},
+  options:{interaction:{mode:'index',intersect:false},
+   scales:{x:{stacked:true,grid:{display:false}},y:{stacked:true,ticks:{callback:v=>HT.short(v)}}},
+   plugins:{legend:{position:'bottom'},tooltip:{callbacks:{
+    label:c=>' '+c.dataset.label+': '+HT.money(c.parsed.y),
+    footer:it=>'Total: '+HT.money(it.reduce((a,i)=>a+i.parsed.y,0))}}}}});
+
+ /* horizontal stacked bars: stock status by brand */
+ HT.empty('hbar',!d.status.labels.length);
+ HT.mk('hbar',{type:'bar',data:{labels:d.status.labels,datasets:[
+  {label:'Healthy',data:d.status.healthy,backgroundColor:'#3fbf6a',borderRadius:3},
+  {label:'Low',data:d.status.low,backgroundColor:'#e0a030',borderRadius:3},
+  {label:'Out of stock',data:d.status.out,backgroundColor:'#e04848',borderRadius:3}]},
+  options:{indexAxis:'y',interaction:{mode:'index',intersect:false},
+   scales:{x:{stacked:true,ticks:{precision:0}},y:{stacked:true,grid:{display:false}}},
+   plugins:{legend:{position:'bottom'}}}});
+}
+document.querySelectorAll('#range button').forEach(b=>b.onclick=()=>{
+ document.querySelectorAll('#range button').forEach(x=>x.classList.toggle('on',x===b));load(b.dataset.m)});
+load(6);
+</script>{% endraw %}{% endblock %}
