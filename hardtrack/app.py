@@ -1,5 +1,5 @@
-import os, io, csv, re
-from datetime import date, datetime, timedelta
+import os, io, csv, re, secrets
+from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from functools import wraps
 import psycopg2, psycopg2.extras, psycopg2.errors
@@ -11,6 +11,8 @@ import pdfs
 load_dotenv()
 app = Flask(__name__)
 app.secret_key = os.environ.get("SECRET_KEY", "dev-change-me")
+app.permanent_session_lifetime = timedelta(days=30)          # "Remember me" keeps the login for 30 days
+app.config.update(SESSION_COOKIE_SAMESITE="Lax", SESSION_COOKIE_SECURE=bool(os.environ.get("RENDER")))
 CREDIT = "Built and powered by Emtrixz Technology"
 TZ = ZoneInfo(os.environ.get("SHOP_TZ", "Africa/Kampala"))  # receipts and reports show local shop time, not UTC
 def local(dt):
@@ -81,50 +83,126 @@ def login_required(f):
 @app.template_filter("local")
 def _local_filter(dt): return local(dt).strftime("%Y-%m-%d %H:%M") if dt else ""
 @app.context_processor
-def ctx(): return dict(CREDIT=CREDIT, cur=session.get("currency", "UGX"), shop_name=session.get("shop_name"))
+def ctx(): return dict(CREDIT=CREDIT, cur=session.get("currency", "UGX"), shop_name=session.get("shop_name"), now_year=datetime.now(TZ).year)
 def sid(): return session["shop_id"]
 def num(v, d=0):
     try: return float(str(v).replace(",", "").strip())
     except: return d
 
 # ---------- auth ----------
+RC_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"        # no 0/O/1/I so a code is easy to read out and copy by hand
+_DUMMY_HASH = generate_password_hash("not-a-real-code")  # lets unknown accounts take as long to check as real ones
+def new_recovery_code():
+    raw = "".join(secrets.choice(RC_ALPHABET) for _ in range(12))   # 60 bits of randomness
+    return raw, f"HT-{raw[:4]}-{raw[4:8]}-{raw[8:]}"
+def norm_code(s):
+    s = re.sub(r"[^A-Z0-9]", "", (s or "").upper())
+    return s[2:] if s.startswith("HT") and len(s) == 14 else s
+def start_recovery_display(code, kind, login_id=""):
+    session["new_rc"] = code; session["rc_next"] = kind; session["rc_for"] = login_id
+    return redirect(url_for("recovery_code"))
+
 @app.route("/signup", methods=["GET", "POST"])
 def signup():
+    if "shop_id" in session: return redirect(url_for("dashboard"))
     if request.method == "POST":
         f = request.form
         login_id = f.get("login_id", "").strip().lower()
-        shop, owner, pw = f.get("shop", "").strip(), f.get("owner", "").strip(), f.get("password", "")
-        if not (login_id and shop and owner and pw):
-            flash("Please fill in all required fields."); return render_template("auth.html", mode="signup")
-        if len(pw) < 6:
-            flash("Password must be at least 6 characters."); return render_template("auth.html", mode="signup")
+        shop, owner, pw, pw2 = f.get("shop", "").strip(), f.get("owner", "").strip(), f.get("password", ""), f.get("confirm", "")
+        def bad(msg): flash(msg); return render_template("auth.html", mode="signup", form=f)
+        if not (login_id and shop and owner and pw): return bad("Please fill in all required fields.")
+        if len(pw) < 6: return bad("Password must be at least 6 characters.")
+        if pw != pw2: return bad("The two passwords do not match.")
+        raw, shown = new_recovery_code()
         try:
-            if q("select 1 from users where login_id=%s", (login_id,), True):
-                flash("That email or phone is already registered."); return render_template("auth.html", mode="signup")
+            if q("select 1 from users where login_id=%s", (login_id,), True): return bad("That email or phone is already registered.")
             s = q("insert into shops(name,address,phone,currency) values(%s,%s,%s,%s) returning id",
                   (shop, f.get("address", "").strip(), f.get("phone", "").strip(), f.get("currency", "").strip().upper() or "UGX"), True)
-            q("insert into users(shop_id,owner_name,login_id,password_hash) values(%s,%s,%s,%s)",
-              (s["id"], owner, login_id, generate_password_hash(pw)))
+            q("insert into users(shop_id,owner_name,login_id,password_hash,recovery_hash) values(%s,%s,%s,%s,%s)",
+              (s["id"], owner, login_id, generate_password_hash(pw), generate_password_hash(raw)))   # only a hash of the code is stored
             db().commit()
         except psycopg2.errors.UniqueViolation:
-            db().rollback(); flash("That email or phone is already registered."); return render_template("auth.html", mode="signup")
-        flash("Account created. Log in to continue."); return redirect(url_for("login"))
-    return render_template("auth.html", mode="signup")
+            db().rollback(); return bad("That email or phone is already registered.")
+        return start_recovery_display(shown, "signup", login_id)
+    return render_template("auth.html", mode="signup", form={})
 @app.route("/login", methods=["GET", "POST"])
 def login():
+    if "shop_id" in session: return redirect(url_for("dashboard"))
     if request.method == "POST":
         u = q("select u.*,s.name sn,s.currency from users u join shops s on s.id=u.shop_id where login_id=%s",
-              (request.form["login_id"].strip().lower(),), True)
-        if u and check_password_hash(u["password_hash"], request.form["password"]):
-            session.update(shop_id=u["shop_id"], user_id=u["id"], shop_name=u["sn"], currency=u["currency"])
+              (request.form.get("login_id", "").strip().lower(),), True)
+        if u and check_password_hash(u["password_hash"], request.form.get("password", "")):
+            session.clear(); session.permanent = bool(request.form.get("remember"))
+            session.update(shop_id=u["shop_id"], user_id=u["id"], shop_name=u["sn"], currency=u["currency"], rc=bool(u["recovery_hash"]))
             return redirect(url_for("dashboard"))
         flash("Wrong login ID or password.")
-    return render_template("auth.html", mode="login")
+    return render_template("auth.html", mode="login", form=request.form)
 @app.route("/logout")
 def logout(): session.clear(); return redirect(url_for("login"))
 
-# ---------- dashboard ----------
+@app.route("/forgot", methods=["GET", "POST"])
+def forgot():
+    if request.method == "POST":
+        f = request.form
+        login_id, code = f.get("login_id", "").strip().lower(), norm_code(f.get("code"))
+        pw, pw2 = f.get("password", ""), f.get("confirm", "")
+        def bad(msg): flash(msg); return render_template("auth.html", mode="forgot", form=f)
+        if not (login_id and code and pw): return bad("Please fill in every field.")
+        if len(pw) < 6: return bad("Password must be at least 6 characters.")
+        if pw != pw2: return bad("The two passwords do not match.")
+        u = q("select id,recovery_hash,recovery_fails,recovery_locked_until from users where login_id=%s", (login_id,), True)
+        if u and u["recovery_locked_until"] and u["recovery_locked_until"] > datetime.now(timezone.utc):
+            mins = int((u["recovery_locked_until"] - datetime.now(timezone.utc)).total_seconds() // 60) + 1
+            return bad(f"Too many wrong attempts. Please try again in {mins} minute{'s' if mins != 1 else ''}.")
+        ok = bool(u and u["recovery_hash"] and len(code) == 12 and check_password_hash(u["recovery_hash"], code))
+        if not u or not u["recovery_hash"]: check_password_hash(_DUMMY_HASH, code)
+        if not ok:
+            if u:                                        # 5 wrong tries locks recovery for 15 minutes
+                fails = (u["recovery_fails"] or 0) + 1
+                if fails >= 5: q("update users set recovery_fails=0, recovery_locked_until=now()+interval '15 minutes' where id=%s", (u["id"],))
+                else: q("update users set recovery_fails=%s where id=%s", (fails, u["id"]))
+                db().commit()
+            return bad("That login ID and recovery code do not match.")
+        raw, shown = new_recovery_code()                 # the code is single use: issue a fresh one
+        q("update users set password_hash=%s, recovery_hash=%s, recovery_fails=0, recovery_locked_until=null where id=%s",
+          (generate_password_hash(pw), generate_password_hash(raw), u["id"]))
+        db().commit()
+        return start_recovery_display(shown, "reset", login_id)
+    return render_template("auth.html", mode="forgot", form={})
+
+@app.route("/recovery-code", methods=["GET", "POST"])
+def recovery_code():
+    code = session.get("new_rc")
+    if not code: return redirect(url_for("dashboard") if "shop_id" in session else url_for("login"))
+    kind = session.get("rc_next", "signup")
+    if request.method == "POST":                          # "I have saved it": the code is wiped from the session and cannot be shown again
+        for k in ("new_rc", "rc_next", "rc_for"): session.pop(k, None)
+        flash({"signup": "Account created. Log in to continue.", "reset": "Password updated. Log in with your new password.",
+               "security": "Your new recovery code is now active."}.get(kind, "Done."))
+        return redirect(url_for("dashboard") if "shop_id" in session else url_for("login"))
+    return render_template("recovery.html", code=code, kind=kind, login_id=session.get("rc_for", ""))
+
+@app.route("/security", methods=["GET", "POST"])
+@login_required
+def security():
+    u = q("select password_hash,recovery_hash from users where id=%s", (session["user_id"],), True)
+    if request.method == "POST":
+        if not check_password_hash(u["password_hash"], request.form.get("password", "")):
+            flash("Your password is not correct.")
+        else:
+            raw, shown = new_recovery_code()
+            q("update users set recovery_hash=%s, recovery_fails=0, recovery_locked_until=null where id=%s", (generate_password_hash(raw), session["user_id"]))
+            db().commit(); session["rc"] = True
+            return start_recovery_display(shown, "security", "")
+    return render_template("security.html", has_code=bool(u["recovery_hash"]))
+
 @app.route("/")
+def home():
+    if "shop_id" in session: return redirect(url_for("dashboard"))
+    return render_template("landing.html", contact=os.environ.get("CONTACT_EMAIL", "").strip())
+
+# ---------- dashboard ----------
+@app.route("/dashboard")
 @login_required
 def dashboard():
     k = q("""select count(*) n, coalesce(sum(stock_balance*cost_price),0) val,

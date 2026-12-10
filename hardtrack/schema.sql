@@ -11,3 +11,6 @@ alter table stock_movements add column if not exists batch_no text default '';
 alter table sales add column if not exists payment_method text;
 alter table sales add column if not exists amount_paid numeric(14,2);
 alter table sales add column if not exists served_by text default '';
+alter table users add column if not exists recovery_hash text;
+alter table users add column if not exists recovery_fails int default 0;
+alter table users add column if not exists recovery_locked_until timestamptz;

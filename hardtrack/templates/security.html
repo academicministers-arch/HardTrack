@@ -1,0 +1,7 @@
+{% extends "base.html" %}{% from "_icons.html" import icon %}{% block title %}Security | HardTrack{% endblock %}
+{% block c %}<h1 class="brownh">Security</h1><p class="sub">Keep your shop's account safe and make sure you can always get back in.</p>
+<div class="card" style="max-width:640px"><h2>Recovery code</h2>
+{% if has_code %}<p class="sub" style="margin-bottom:14px">A recovery code is set on your account. If you forget your password, use <b>Forgot Password?</b> on the log in page with your code. If you have lost the code, create a new one below. The old one stops working.</p>
+{% else %}<p class="sub" style="margin-bottom:14px">You have no recovery code yet. Create one now so you can reset your password if you ever forget it. We show it once, so save it somewhere safe.</p>{% endif %}
+<form method="post" class="form" style="grid-template-columns:1fr auto"><div><label>Confirm your password to continue</label><input type="password" name="password" autocomplete="current-password" required></div>
+<button style="display:flex;align-items:center;gap:8px">{{ icon('security', 18) }}{{ 'Create a new code' if has_code else 'Create my recovery code' }}</button></form></div>{% endblock %}

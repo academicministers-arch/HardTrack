@@ -1,10 +1,55 @@
-{% extends "base.html" %}{% block a %}<div class="authw"><div class="authc"><div style="text-align:center;margin-bottom:22px"><div class="logo">Hard<b>Track</b></div><div class="tag">TRACK. SELL. GROW.</div></div>
-{% with m=get_flashed_messages() %}{% for x in m %}<div class="flash">{{ x }}</div>{% endfor %}{% endwith %}
-<form method="post" class="card" style="display:grid;gap:12px"><h2 class="brownh">{{ 'Create your shop account' if mode=='signup' else 'Welcome back' }}</h2>
-{% if mode=='signup' %}<div><label>Shop name</label><input name="shop" required></div><div><label>Owner name</label><input name="owner" required></div>
-<div><label>Shop address (on receipts)</label><input name="address" required></div><div><label>Contact phone (on receipts)</label><input name="phone" required></div>
-<div><label>Currency</label><input name="currency" value="UGX"></div>{% endif %}
-<div><label>Email or phone (login ID)</label><input name="login_id" required></div><div><label>Password</label><input type="password" name="password" minlength="6" required></div>
-<button>{{ 'Sign up' if mode=='signup' else 'Log in' }}</button>
-<a href="{{ url_for('login' if mode=='signup' else 'signup') }}" style="text-align:center">{{ 'Have an account? Log in' if mode=='signup' else 'New shop? Create an account' }}</a></form>
-<div class="foot">{{ CREDIT }}</div></div></div>{% endblock %}
+{% extends "base.html" %}{% from "_icons.html" import icon, logo %}
+{% block title %}{{ {'login':'Log in','signup':'Create account','forgot':'Reset password'}[mode] }} | HardTrack{% endblock %}
+{% block bodyclass %}pub{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static',filename='css/public.css') }}">{% endblock %}
+{% macro deco() %}<svg class="deco" viewBox="0 0 220 120" aria-hidden="true"><defs><linearGradient id="dg" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#6e3f1f"/><stop offset="1" stop-color="#d49660"/></linearGradient></defs>
+<g fill="url(#dg)"><rect x="6" y="86" width="22" height="30" rx="3"/><rect x="38" y="72" width="22" height="44" rx="3"/><rect x="70" y="80" width="22" height="36" rx="3"/><rect x="102" y="58" width="22" height="58" rx="3"/><rect x="134" y="44" width="22" height="72" rx="3"/><rect x="166" y="30" width="22" height="86" rx="3"/></g>
+<path d="M10 70 52 52l30 12 52-34 38-12" fill="none" stroke="#d49660" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><path d="M158 14h30v28" fill="none" stroke="#d49660" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>{% endmacro %}
+{% macro pw(name, ph, ac='current-password', min='') %}<div class="fld">{{ icon('lock', 22) }}<input type="password" name="{{ name }}" placeholder="{{ ph }}" autocomplete="{{ ac }}" required{% if min %} minlength="{{ min }}"{% endif %}>
+<button type="button" class="eye" aria-label="Show or hide password">{{ icon('eye', 22, 'on') }}{{ icon('eye-off', 22, 'off') }}</button></div>{% endmacro %}
+{% block a %}<div class="bgfx"><i></i><i></i><i></i></div>
+<main class="authpage"><div class="acard">
+<a class="brand center" href="{{ url_for('home') }}">{{ logo(46) }}<span>Hard<b>Track</b></span></a>
+{% if mode == 'login' %}<h1>Welcome <em class="hl">Back</em></h1><p class="lead">Log in to access your shop and stay on top of your stock and sales.</p>
+{% elif mode == 'signup' %}<h1>Create Your <em class="hl">Account</em></h1><p class="lead">Join HardTrack and start running your shop with smarter stock control.</p>
+{% else %}<h1>Reset <em class="hl">Password</em></h1><p class="lead">Enter your login ID and the recovery code you saved when you signed up.</p>{% endif %}
+{% with m=get_flashed_messages() %}{% for x in m %}<div class="flashp" role="alert">{{ x }}</div>{% endfor %}{% endwith %}
+
+<form method="post" autocomplete="on" id="af">
+{% if mode == 'login' %}
+<div class="fld">{{ icon('mail', 22) }}<input name="login_id" placeholder="Email or phone number" autocomplete="username" value="{{ form.get('login_id','') }}" required autofocus></div>
+{{ pw('password', 'Password') }}
+<div class="arow"><label class="chk"><input type="checkbox" name="remember" value="1" checked><span class="bx">{{ icon('check', 16) }}</span>Remember Me</label><a href="{{ url_for('forgot') }}">Forgot Password?</a></div>
+<button class="pbtn" type="submit">Log In {{ icon('arrow', 20) }}</button>
+<div class="or"><span>OR</span></div><p class="alt">Don't have an account? <a href="{{ url_for('signup') }}">Sign Up</a></p>
+
+{% elif mode == 'signup' %}
+<div class="fld">{{ icon('user', 22) }}<input name="owner" placeholder="Full Name" autocomplete="name" value="{{ form.get('owner','') }}" required autofocus></div>
+<div class="fld">{{ icon('store', 22) }}<input name="shop" placeholder="Shop / Business Name" autocomplete="organization" value="{{ form.get('shop','') }}" required></div>
+<div class="fld">{{ icon('mail', 22) }}<input name="login_id" placeholder="Email or phone number" autocomplete="username" value="{{ form.get('login_id','') }}" required></div>
+{{ pw('password', 'Password (at least 6 characters)', 'new-password', 6) }}
+{{ pw('confirm', 'Confirm Password', 'new-password', 6) }}
+<details class="more"><summary>Shop details shown on receipts (optional)</summary>
+<div class="fld">{{ icon('store', 22) }}<input name="address" placeholder="Shop address" value="{{ form.get('address','') }}"></div>
+<div class="fld">{{ icon('user', 22) }}<input name="phone" placeholder="Shop phone number" value="{{ form.get('phone','') }}"></div>
+<div class="fld">{{ icon('receipts', 22) }}<input name="currency" placeholder="Currency (e.g. UGX)" value="{{ form.get('currency','UGX') }}" maxlength="5"></div></details>
+<button class="pbtn" type="submit">Create Account {{ icon('arrow', 20) }}</button>
+<div class="or"><span>OR</span></div><p class="alt">Already have an account? <a href="{{ url_for('login') }}">Log In</a></p>
+
+{% else %}
+<div class="fld">{{ icon('mail', 22) }}<input name="login_id" placeholder="Email or phone number" autocomplete="username" value="{{ form.get('login_id','') }}" required autofocus></div>
+<div class="fld">{{ icon('key', 22) }}<input name="code" placeholder="Recovery code (HT-XXXX-XXXX-XXXX)" autocomplete="off" autocapitalize="characters" spellcheck="false" value="{{ form.get('code','') }}" required style="text-transform:uppercase"></div>
+{{ pw('password', 'New Password', 'new-password', 6) }}
+{{ pw('confirm', 'Confirm New Password', 'new-password', 6) }}
+<button class="pbtn" type="submit">Reset Password {{ icon('arrow', 20) }}</button>
+<p class="hint">Opened your account before recovery codes existed? Log in once, then create your code under <b>Security</b>.</p>
+<div class="or"><span>OR</span></div><p class="alt">Remembered it? <a href="{{ url_for('login') }}">Log In</a></p>
+{% endif %}
+</form>{{ deco() }}</div></main>
+<script>
+document.querySelectorAll('.fld .eye').forEach(function(b){b.addEventListener('click',function(){var f=b.closest('.fld'),i=f.querySelector('input');
+ var show=i.type==='password';i.type=show?'text':'password';f.classList.toggle('show',show)})});
+var af=document.getElementById('af'),c=af.querySelector('input[name=confirm]');
+if(c){af.addEventListener('submit',function(e){var p=af.querySelector('input[name=password]');if(p.value!==c.value){e.preventDefault();c.setCustomValidity('The two passwords do not match.');c.reportValidity()}});
+ c.addEventListener('input',function(){c.setCustomValidity('')})}
+</script>{% endblock %}

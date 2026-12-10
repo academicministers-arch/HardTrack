@@ -1,0 +1,29 @@
+{% extends "base.html" %}{% from "_icons.html" import icon, logo %}
+{% block title %}Your recovery code | HardTrack{% endblock %}
+{% block bodyclass %}pub{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static',filename='css/public.css') }}">{% endblock %}
+{% macro body() %}
+<h1>Save Your <em class="hl">Recovery Code</em></h1>
+<p class="lead">{% if kind == 'signup' %}Your account is ready.{% elif kind == 'reset' %}Your password has been changed. Your old code no longer works, so here is a new one.{% else %}Your new code is active and replaces the old one.{% endif %} This code is the only way to get back in if you forget your password.</p>
+<div class="rcbox" id="rc">{{ code }}</div>
+<div class="rcact nonprint"><button type="button" id="cp">{{ icon('copy', 18) }}<span>Copy</span></button><button type="button" id="dl">{{ icon('download', 18) }}<span>Download</span></button></div>
+<div class="notice">{{ icon('alert', 18) }}<span><b>Write it down or save it somewhere safe now.</b> We keep only a scrambled version, so we cannot show it again. Each code works once; after you use it we give you a fresh one.</span></div>
+<form method="post" id="rf"><label class="chk" style="margin-bottom:18px"><input type="checkbox" id="ok"><span class="bx">{{ icon('check', 16) }}</span>I have saved my recovery code</label>
+<button class="pbtn" id="go" type="submit" disabled>{% if 'shop_id' in session %}Done{% else %}Continue to Log In{% endif %} {{ icon('arrow', 20) }}</button></form>
+<script>
+var code={{ code|tojson }},who={{ login_id|tojson }},ok=document.getElementById('ok'),go=document.getElementById('go');
+ok.addEventListener('change',function(){go.disabled=!ok.checked});
+document.getElementById('cp').addEventListener('click',function(){var b=this,t=b.querySelector('span');
+ function done(){b.classList.add('done');t.textContent='Copied';setTimeout(function(){b.classList.remove('done');t.textContent='Copy'},1800)}
+ if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(code).then(done,function(){sel()})}else sel();
+ function sel(){var r=document.createRange();r.selectNodeContents(document.getElementById('rc'));var s=getSelection();s.removeAllRanges();s.addRange(r);try{document.execCommand('copy');done()}catch(e){}}});
+document.getElementById('dl').addEventListener('click',function(){
+ var txt='HardTrack recovery code\n'+(who?'Login ID: '+who+'\n':'')+'Recovery code: '+code+'\n\nKeep this somewhere safe. It lets you reset your password if you forget it. Each code works once.\n';
+ var a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type:'text/plain'}));a.download='HardTrack-recovery-code.txt';document.body.appendChild(a);a.click();a.remove()});
+</script>{% endmacro %}
+{% block c %}<div class="card" style="max-width:560px;margin:0 auto"><div class="pub" style="all:revert"></div><div class="acard-in recov">{{ body() }}</div></div>
+<style>.recov h1{font-size:28px;text-align:center;margin-bottom:6px}.recov .lead{color:var(--mut);text-align:center;margin:8px 0 20px}.recov .rcbox{margin:4px 0 16px;padding:20px 12px;border-radius:14px;border:1.5px dashed var(--brown2);background:rgba(176,122,80,.08);text-align:center;font:600 24px ui-monospace,Menlo,Consolas,monospace;letter-spacing:.08em;word-break:break-all;user-select:all}
+.recov .rcact{display:flex;gap:10px;margin-bottom:16px}.recov .rcact button{flex:1;display:flex;align-items:center;justify-content:center;gap:8px;background:transparent;border:1px solid var(--brown);color:var(--tx)}.recov .rcact button:hover{background:var(--brown)}.recov .notice{display:flex;gap:10px;padding:12px;border:1px solid var(--low);border-radius:12px;background:rgba(224,160,48,.08);margin-bottom:16px;font-size:14px}.recov .notice .ico{color:var(--low);flex:none}
+.recov .chk{display:flex;align-items:center;gap:10px;margin-bottom:16px;cursor:pointer}.recov .chk input{width:auto}.recov .chk .bx{display:none}.recov .pbtn{display:flex;width:100%;justify-content:center;align-items:center;gap:8px}.recov .pbtn[disabled]{opacity:.4;cursor:not-allowed}</style>{% endblock %}
+{% block a %}<div class="bgfx"><i></i><i></i><i></i></div><main class="authpage"><div class="acard">
+<a class="brand center" href="{{ url_for('home') }}">{{ logo(46) }}<span>Hard<b>Track</b></span></a>{{ body() }}</div></main>{% endblock %}

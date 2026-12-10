@@ -1,11 +1,15 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HardTrack</title>
-<link rel="stylesheet" href="{{ url_for('static',filename='css/style.css') }}"></head><body>
-{% if session.shop_id %}<div class="shell"><nav class="side"><div class="logo">Hard<b>Track</b></div><div class="tag" style="margin-bottom:18px">TRACK. SELL. GROW.</div>
-{% for ep,l in [('dashboard','Dashboard'),('inventory','Inventory'),('pos','Point of Sale'),('receipts','Receipts'),('analytics','Analytics')] %}<a href="{{ url_for(ep) }}" class="{{ 'on' if request.endpoint==ep }}">{{ l }}</a>{% endfor %}
-<a href="{{ url_for('logout') }}">Log out</a></nav><main class="main">
+{% from "_icons.html" import icon, logo %}<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{% block title %}HardTrack{% endblock %}</title>
+<meta name="theme-color" content="#0a0604"><link rel="icon" href="{{ url_for('static',filename='img/logo.svg') }}" type="image/svg+xml">
+<link rel="stylesheet" href="{{ url_for('static',filename='css/style.css') }}">{% block head %}{% endblock %}</head><body class="{% block bodyclass %}{% endblock %}">
+{% include "_sprite.html" %}
+{% if session.shop_id %}<div class="shell"><nav class="side" aria-label="Main"><a class="brandlink" href="{{ url_for('dashboard') }}">{{ logo(34) }}<span class="logo">Hard<b>Track</b></span></a><div class="tag">TRACK. SELL. GROW.</div>
+<div class="navlist">{% for ep,l,ic in [('dashboard','Dashboard','dashboard'),('inventory','Inventory','inventory'),('pos','Point of Sale','pos'),('receipts','Receipts','receipts'),('analytics','Analytics','analytics'),('security','Security','security')] %}<a href="{{ url_for(ep) }}" class="{{ 'on' if request.endpoint==ep }}" title="{{ l }}">{{ icon(ic, 20) }}<span>{{ l }}</span></a>{% endfor %}</div>
+<a href="{{ url_for('logout') }}" class="out" title="Log out">{{ icon('logout', 20) }}<span>Log out</span></a></nav><main class="main">
+{% if not session.get('rc') and request.endpoint not in ('security','recovery_code') %}<div class="flash warnbar">{{ icon('alert', 18) }}<span>Set up your recovery code so you can get back in if you forget your password.</span><a href="{{ url_for('security') }}">Set up now</a></div>{% endif %}
 {% with m=get_flashed_messages() %}{% for x in m %}<div class="flash">{{ x }}</div>{% endfor %}{% endwith %}
 {% block c %}{% endblock %}<div class="foot">{{ CREDIT }}</div></main></div>
-{% else %}{% block a %}{% endblock %}{% endif %}{% if request.endpoint in ('dashboard','analytics') %}<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+{% else %}{% block a %}{% endblock %}{% endif %}
+{% if request.endpoint in ('dashboard','analytics') %}<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
 {% raw %}<script>
 /* HardTrack shared chart theme + helpers */
 window.HT={

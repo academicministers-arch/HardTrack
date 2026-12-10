@@ -1,0 +1,39 @@
+{% extends "base.html" %}{% from "_icons.html" import icon, logo %}
+{% block title %}HardTrack | Stock, sales and receipts for hardware shops{% endblock %}
+{% block bodyclass %}pub{% endblock %}
+{% block head %}<meta name="description" content="HardTrack helps hardware shops track stock, make sales, print receipts and see what to reorder."><link rel="stylesheet" href="{{ url_for('static',filename='css/public.css') }}">{% endblock %}
+{% block a %}<div class="bgfx"><i></i><i></i><i></i></div>
+<div class="wrap" id="top"><div class="container">
+<header class="nav"><a class="brand" href="#top">{{ logo(44) }}<span>Hard<b>Track</b></span></a>
+<ul><li><a class="cur" href="#top">Home</a></li><li><a href="#features">Features</a></li><li><a href="#about">About</a></li>{% if contact %}<li><a href="mailto:{{ contact }}">Contact</a></li>{% endif %}</ul>
+<a class="login" href="{{ url_for('login') }}">Log in</a><a class="pbtn sm" href="{{ url_for('signup') }}">Get Started</a></header>
+
+<section class="hero"><div><h1>Track. Analyze. <em class="hl">Grow.</em></h1>
+<p class="lead">HardTrack is the smart stock and sales app for hardware shops. Know what you have, what is selling and what to reorder, then print a proper receipt for every customer.</p>
+<div class="cta"><a class="pbtn" href="{{ url_for('signup') }}">Get Started {{ icon('arrow', 18) }}</a><a class="pbtn ghost" href="#features">Learn More</a></div></div>
+<div class="art"><img src="{{ url_for('static',filename='img/bull.png') }}" alt="A bronze bull charging ahead of a rising chart" width="560" height="664" fetchpriority="high"></div>
+<svg class="swoosh" viewBox="0 0 1440 120" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="sw" x1="0" x2="1"><stop offset="0" stop-color="#5a3219" stop-opacity="0"/><stop offset=".35" stop-color="#8e5530"/><stop offset=".75" stop-color="#c98a56"/><stop offset="1" stop-color="#7a4527" stop-opacity=".2"/></linearGradient></defs>
+<path d="M0 78C230 20 420 110 700 70S1130 8 1440 44" fill="none" stroke="url(#sw)" stroke-width="14" stroke-linecap="round" opacity=".85"/>
+<path d="M0 98C260 50 450 120 720 90S1150 36 1440 70V120H0z" fill="#0a0604" opacity=".9"/></svg></section>
+
+<section class="sect" id="features"><h2>Powerful <em class="hl">Features</em></h2><p class="sub">Everything you need to run a tighter, more profitable shop.</p>
+<div class="feats">
+<article class="feat"><svg viewBox="0 0 24 24" fill="url(#htb)" aria-hidden="true"><rect x="3" y="13" width="4.6" height="8" rx="1.2"/><rect x="9.7" y="8" width="4.6" height="13" rx="1.2"/><rect x="16.4" y="3" width="4.6" height="18" rx="1.2"/></svg><h3>Live Stock Tracking</h3><p>Every sale and delivery updates your stock instantly, with batch numbers.</p></article>
+<article class="feat"><svg viewBox="0 0 24 24" fill="url(#htb)" aria-hidden="true"><path d="M11 3.1A9 9 0 1 0 20.9 13H11z"/><path d="M13.2 2.6a9 9 0 0 1 8.2 8.2h-8.2z"/></svg><h3>Sales Analytics</h3><p>See what sells, when it sells and how long your stock will last.</p></article>
+<article class="feat"><svg viewBox="0 0 24 24" fill="url(#htb)" aria-hidden="true"><path d="M12 2.2a1.7 1.7 0 0 1 1.7 1.7v.5a6.6 6.6 0 0 1 4.9 6.4v3.8l1.9 2.7c.4.6 0 1.4-.7 1.4H4.2c-.7 0-1.1-.8-.7-1.4l1.9-2.7v-3.8a6.6 6.6 0 0 1 4.9-6.4v-.5A1.7 1.7 0 0 1 12 2.2z"/><path d="M9.4 20.1h5.2a2.6 2.6 0 0 1-5.2 0z"/></svg><h3>Smart Reorder Alerts</h3><p>Low and out-of-stock items are flagged before customers notice.</p></article>
+<article class="feat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 2.5h14v19l-2.4-1.6L14.3 21.5 12 19.9l-2.3 1.6-2.3-1.6L5 21.5z" fill="url(#htb)"/><path d="M8.5 8h7M8.5 12h7M8.5 16h4" stroke="#0a0604" stroke-width="1.6" stroke-linecap="round"/></svg><h3>POS &amp; Receipts</h3><p>Sell fast and print clean receipts on any mini receipt printer.</p></article>
+</div></section>
+
+<section class="future" id="about"><svg class="sky" viewBox="0 0 1440 300" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="skg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#b06f3e" stop-opacity=".13"/><stop offset="1" stop-color="#b06f3e" stop-opacity=".02"/></linearGradient></defs>
+<g fill="url(#skg)">{% for x,w,h in [(0,70,150),(80,50,210),(140,80,120),(230,60,240),(300,90,170),(400,55,120),(470,75,200),(560,50,150),(620,85,260),(715,60,130),(785,70,190),(865,55,230),(930,90,140),(1030,60,210),(1100,75,160),(1185,50,250),(1245,80,130),(1335,60,190),(1400,40,160)] %}<rect x="{{ x }}" y="{{ 300 - h }}" width="{{ w }}" height="{{ h }}"/>{% endfor %}</g></svg>
+<div class="phonewrap"><div class="phone" aria-hidden="true"><div class="st"><span>10:01</span><span>&#9679;&#9679;&#9679;</span></div>
+<div class="pb">{{ logo(26) }}<span>Hard<b>Track</b></span></div><div class="pl">Stock value (sample)</div><div class="pv">UGX 11,208,500</div><div class="pd">&#9650; +3.5% this month</div>
+<svg class="ch" viewBox="0 0 220 120" preserveAspectRatio="none"><defs><linearGradient id="pg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#cf9560" stop-opacity=".5"/><stop offset="1" stop-color="#cf9560" stop-opacity="0"/></linearGradient></defs>
+<path d="M0 96 14 88 28 92 44 76 58 80 74 62 90 70 106 52 122 58 138 40 154 46 170 28 188 34 206 14 220 20V120H0z" fill="url(#pg)"/><path d="M0 96 14 88 28 92 44 76 58 80 74 62 90 70 106 52 122 58 138 40 154 46 170 28 188 34 206 14 220 20" fill="none" stroke="#e3a86b" stroke-width="2.2" stroke-linejoin="round"/></svg>
+<div class="rng"><span>1D</span><span>1W</span><b>1M</b><span>3M</span><span>1Y</span><span>ALL</span></div>
+<div class="mini"><div>Low stock<b>2 items</b></div><div>Sales today<b>UGX 640K</b></div></div></div></div>
+<div class="txt"><h2>Your Shop's <em class="hl">Future</em>, in Your Hands</h2><p>Run your hardware business from any phone, tablet or computer, and always know where you stand.</p><a class="pbtn" href="{{ url_for('signup') }}">Get Started {{ icon('arrow', 18) }}</a></div></section>
+</div>
+<footer class="foot2"><div class="container"><div class="row"><div><a class="brand" href="#top">{{ logo(36) }}<span>Hard<b>Track</b></span></a><div class="tg">Track. Analyze. Grow.</div></div>
+<ul><li><a href="#top">Home</a></li><li><a href="#features">Features</a></li><li><a href="#about">About</a></li>{% if contact %}<li><a href="mailto:{{ contact }}">Contact</a></li>{% endif %}<li><a href="{{ url_for('login') }}">Log in</a></li></ul></div>
+<div class="cp">&copy; {{ now_year }} HardTrack. All rights reserved.<br>{{ CREDIT }}</div></div></footer></div>{% endblock %}
