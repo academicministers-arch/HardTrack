@@ -1,0 +1,12 @@
+{% extends "base.html" %}{% block c %}<p class="sub" style="margin-bottom:6px"><a href="{{ url_for('customers') }}">&larr; Customers</a></p>
+<h1 class="brownh">{{ c.name }}</h1><p class="sub">{{ c.phone or 'No phone' }}{% if c.address %} &middot; {{ c.address }}{% endif %} &middot; <a href="{{ url_for('customer_statement',cid=c.id) }}" target="_blank">Statement PDF</a></p>
+<div class="two"><div class="card kpi {{ 'bad' if balance>0 else 'good' }}" style="margin:0"><span class="kl">Owes now</span><span class="kv">{{ cur }} {{ balance|money if balance>0 else '0' }}</span></div>
+<div class="card" style="margin:0"><h2>Record a payment</h2>{% if balance>0 %}<form method="post" action="{{ url_for('customer_payment',cid=c.id) }}" class="form">
+<div><label>Amount ({{ cur }})</label><input name="amount" type="number" step="any" min="1" max="{{ balance }}" value="{{ balance }}" required></div>
+<div><label>Method</label><select name="method">{% for m in methods %}<option>{{ m }}</option>{% endfor %}</select></div><div><label>Note</label><input name="note" maxlength="120"></div><button>Save payment</button></form>
+{% else %}<p class="sub">This customer does not owe anything.</p>{% endif %}</div></div>
+{% if is_owner %}<div class="card" style="margin-top:18px"><h2>Edit details</h2><form method="post" class="form"><div><label>Name</label><input name="name" value="{{ c.name }}" required></div><div><label>Phone</label><input name="phone" value="{{ c.phone or '' }}"></div><div><label>Address</label><input name="address" value="{{ c.address or '' }}"></div><button>Save</button></form></div>{% endif %}
+<div class="card tw" style="margin-top:18px"><h2>Account activity</h2><table><tr><th>Date</th><th>Type</th><th>Reference</th><th>Charged</th><th>Paid / credited</th><th>Balance</th><th></th></tr>
+{% for x in led|reverse %}<tr><td>{{ x.date.strftime('%Y-%m-%d %H:%M') }}</td><td>{{ x.kind }}</td><td>{{ x.ref }}</td><td>{{ x.debit|money if x.debit else '' }}</td><td style="color:var(--ok)">{{ x.credit|money if x.credit else '' }}</td><td><b>{{ x.balance|money }}</b></td>
+<td>{% if x.pay_id %}<a href="{{ url_for('payment_pdf',pid=x.pay_id,w=80) }}" target="_blank">Receipt</a>{% elif x.sale_id %}<a href="{{ url_for('receipt_pdf_route',sid_=x.sale_id,w=80) }}" target="_blank">Receipt</a>{% elif x.ret_id %}<a href="{{ url_for('return_pdf',rid=x.ret_id,w=80) }}" target="_blank">Slip</a>{% endif %}</td></tr>
+{% else %}<tr><td colspan="7">No credit activity yet.</td></tr>{% endfor %}</table></div>{% endblock %}

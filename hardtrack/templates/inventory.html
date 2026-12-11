@@ -1,14 +1,15 @@
-{% extends "base.html" %}{% block c %}<h1 class="brownh">Inventory</h1><p class="sub">Add items one by one or upload a softcopy.</p>
-<div class="card"><h2>Bulk upload (.csv / .xlsx)</h2><form method="post" action="{{ url_for('upload') }}" enctype="multipart/form-data" class="form"><input type="file" name="file" accept=".csv,.xlsx" required>
+{% extends "base.html" %}{% block c %}<h1 class="brownh">Inventory</h1><p class="sub">Add items one by one or upload a softcopy. Open <b>Manage</b> on an item to edit it, correct its stock or remove it.</p>
+{% if not arch %}<div class="card"><h2>Bulk upload (.csv / .xlsx)</h2><form method="post" action="{{ url_for('upload') }}" enctype="multipart/form-data" class="form"><input type="file" name="file" accept=".csv,.xlsx" required>
 <button>Upload stock</button><a class="btn ghost" href="{{ url_for('template_csv') }}">Download sample CSV</a><a class="btn ghost" href="{{ url_for('export_all') }}">Stock report PDF</a></form></div>
 <div class="card"><h2>Add item</h2><form method="post" class="form">
 <div><label>Item name</label><input name="name" required></div><div><label>Brand</label><input name="brand"></div><div><label>Bar number</label><input name="bar_number"></div><div><label>Batch number (auto if blank)</label><input name="batch_no" placeholder="e.g. B-2412A"></div>
 <div><label>Volume / dimensions / spec</label><input name="spec" placeholder="12mm x 12m"></div>
 <div><label>Unit</label><select name="unit">{% for u in ['pcs','bars','liters','kg','bags','meters','boxes'] %}<option>{{ u }}</option>{% endfor %}</select></div>
 <div><label>Cost price</label><input name="cost_price" type="number" step="any" min="0" required></div><div><label>Selling price</label><input name="selling_price" type="number" step="any" min="0" required></div>
-<div><label>Stock balance</label><input name="stock_balance" type="number" step="any" min="0" required></div><div><label>Reorder level</label><input name="reorder_level" type="number" step="any" value="5"></div><button>Save item</button></form></div>
+<div><label>Stock balance</label><input name="stock_balance" type="number" step="any" min="0" required></div><div><label>Reorder level</label><input name="reorder_level" type="number" step="any" value="5"></div><button>Save item</button></form></div>{% endif %}
+<div class="seg" style="margin-bottom:14px"><a class="segl {{ '' if arch else 'on' }}" href="{{ url_for('inventory') }}">Active items</a><a class="segl {{ 'on' if arch }}" href="{{ url_for('inventory',show='archived') }}">Removed ({{ n_arch }})</a></div>
 <div class="card tw"><table><tr><th>Item</th><th>Brand</th><th>Bar#</th><th>Batch</th><th>Spec</th><th>Cost</th><th>Price</th><th>Stock</th><th>Status</th><th></th></tr>
 {% for p in items %}{% set s='out' if p.stock_balance<=0 else ('low' if p.stock_balance<=p.reorder_level else 'ok') %}<tr><td>{{ p.name }}</td><td>{{ p.brand }}</td><td>{{ p.bar_number }}</td><td>{{ p.batch_no or '-' }}</td><td>{{ p.spec }}</td>
-<td>{{ '{:,.0f}'.format(p.cost_price) }}</td><td>{{ '{:,.0f}'.format(p.selling_price) }}</td><td>{{ p.stock_balance }} {{ p.unit }}</td>
-<td><span class="pill {{ s }}">{{ {'ok':'Healthy','low':'Low','out':'Out of stock'}[s] }}</span></td><td><a href="{{ url_for('export_one',pid=p.id) }}">Stock PDF</a></td></tr>
-{% else %}<tr><td colspan="10">No items yet. Add one above or upload a file.</td></tr>{% endfor %}</table></div>{% endblock %}
+<td>{{ p.cost_price|money }}</td><td>{{ p.selling_price|money }}</td><td>{{ p.stock_balance|money }} {{ p.unit }}</td>
+<td><span class="pill {{ s }}">{{ {'ok':'Healthy','low':'Low','out':'Out of stock'}[s] }}</span></td><td><a href="{{ url_for('item',pid=p.id) }}"><b>Manage</b></a> &middot; <a href="{{ url_for('export_one',pid=p.id) }}">Stock PDF</a></td></tr>
+{% else %}<tr><td colspan="10">{{ 'Nothing has been removed.' if arch else 'No items yet. Add one above or upload a file.' }}</td></tr>{% endfor %}</table></div>{% endblock %}

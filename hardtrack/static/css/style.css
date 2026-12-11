@@ -58,3 +58,11 @@ input,select{width:100%;background:#0f0b09;color:var(--tx);border:1px solid var(
 .cap{font-size:13px;color:var(--mut);text-align:center;margin-top:6px}
 @media(max-width:1150px){.c4,.c5,.c7,.c8{grid-column:span 6}}
 @media(max-width:760px){.dash>.card{grid-column:span 12}.cw{height:260px}}
+/* ---- v3: roles, customers, returns, stock correction ---- */
+.mut{color:var(--mut);font-weight:400}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-bottom:18px}.two>.card{margin:0}
+.two h2 .ico{vertical-align:-3px;margin-right:6px}
+.seg .segl{padding:6px 14px;border-radius:9px;color:var(--mut)}.seg .segl.on{background:var(--brown);color:#fff}
+.sum{display:grid;gap:4px;margin:8px 0;font-size:14px}.sum>div{display:flex;justify-content:space-between;color:var(--mut)}.sum b{color:var(--tx);font-weight:600}
+.kpi.good:before{background:var(--ok)}
+@media(max-width:900px){.two{grid-template-columns:1fr}}

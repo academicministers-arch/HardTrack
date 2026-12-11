@@ -1,5 +1,5 @@
 {% extends "base.html" %}{% block c %}
-<div class="dh"><div><h1 class="brownh">{{ shop_name }}</h1><p class="sub">Your shop at a glance. Hover for details, click legend items to hide or show them.</p></div>
+<div class="dh"><div><h1 class="brownh">{{ shop_name }}</h1><p class="sub">Your shop at a glance. Sales figures are net of refunds; the charts show gross sales. Hover for details, click legend items to hide or show them.</p></div>
 <div class="seg" id="range"><button data-m="6" class="on">6 months</button><button data-m="12">12 months</button></div></div>
 
 <div class="kpis">
@@ -8,6 +8,7 @@
 <div class="card kpi good"><span class="kl">Sales today ({{ today.c }})</span><span class="kv">{{ cur }} {{ '{:,.0f}'.format(today.t) }}</span></div>
 <div class="card kpi"><span class="kl">Sales this month</span><span class="kv">{{ cur }} {{ '{:,.0f}'.format(mo.cur) }}</span>
 {% if mo.prev > 0 %}{% set d = (mo.cur - mo.prev) * 100 / mo.prev %}<span class="delta {{ 'up' if d >= 0 else 'down' }}">{{ '▲' if d >= 0 else '▼' }} {{ '{:,.1f}'.format(d|abs) }}% vs last month</span>{% endif %}</div>
+<div class="card kpi {{ 'bad' if owed.v|float>0 else '' }}"><span class="kl">Customer credit owed ({{ owed.n }})</span><span class="kv">{{ cur }} {{ owed.v|money }}</span></div>
 <div class="card kpi warn"><span class="kl">Low stock</span><span class="kv">{{ k.low }}</span></div>
 <div class="card kpi bad"><span class="kl">Out of stock</span><span class="kv">{{ k.out }}</span></div>
 </div>

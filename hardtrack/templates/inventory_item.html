@@ -1,0 +1,28 @@
+{% extends "base.html" %}{% from "_icons.html" import icon %}{% block title %}{{ p.name }} | HardTrack{% endblock %}
+{% block c %}<p class="sub" style="margin-bottom:6px"><a href="{{ url_for('inventory') }}">&larr; Inventory</a></p>
+<h1 class="brownh">{{ p.name }}{% if p.archived %} <small class="mut">(removed)</small>{% endif %}</h1>
+<p class="sub">In stock now: <b style="color:var(--tx)">{{ p.stock_balance|money }} {{ p.unit }}</b> &middot; <a href="{{ url_for('export_one',pid=p.id) }}">Stock card PDF</a></p>
+<div class="two">
+<div class="card"><h2>{{ icon('edit',18) }} Edit details</h2><p class="sub" style="margin-bottom:10px">Fix a name, spelling or price. This does not change the stock.</p>
+<form method="post" action="{{ url_for('item_edit',pid=p.id) }}" class="form">
+<div><label>Item name</label><input name="name" value="{{ p.name }}" required></div><div><label>Brand</label><input name="brand" value="{{ p.brand or '' }}"></div>
+<div><label>Bar number</label><input name="bar_number" value="{{ p.bar_number or '' }}"></div><div><label>Spec</label><input name="spec" value="{{ p.spec or '' }}"></div>
+<div><label>Unit</label><input name="unit" value="{{ p.unit or '' }}"></div><div><label>Reorder level</label><input name="reorder_level" type="number" step="any" min="0" value="{{ p.reorder_level|money }}"></div>
+<div><label>Cost price</label><input name="cost_price" type="number" step="any" min="0" value="{{ p.cost_price }}"></div><div><label>Selling price</label><input name="selling_price" type="number" step="any" min="0" value="{{ p.selling_price }}"></div>
+<button>Save changes</button></form></div>
+<div class="card"><h2>{{ icon('undo',18) }} Correct the stock</h2><p class="sub" style="margin-bottom:10px">For damage, theft or a recount. Every change is saved in the item's history.</p>
+<form method="post" action="{{ url_for('item_adjust',pid=p.id) }}" class="form">
+<div><label>What happened?</label><select name="mode" id="mode"><option value="set">I counted the shelf: set the stock to...</option><option value="remove">Take stock out (damaged, stolen, used)</option><option value="add">Add stock I forgot to record</option></select></div>
+<div><label id="qlab">Counted quantity ({{ p.unit }})</label><input name="qty" type="number" step="any" min="0" required></div>
+<div><label>Reason</label><select name="reason">{% for r in reasons %}<option>{{ r }}</option>{% endfor %}</select></div>
+<div><label>Note (optional)</label><input name="note" maxlength="120" placeholder="e.g. fell off the truck"></div>
+<div id="bw" style="display:none"><label>Batch number (optional)</label><input name="batch_no"></div><button>Update stock</button></form></div></div>
+<div class="card">{% if p.archived %}<h2>This item is removed</h2><p class="sub">It is hidden from Point of Sale and reports. Past sales still show it.</p>
+<form method="post" action="{{ url_for('item_restore',pid=p.id) }}"><button>Restore this item</button></form>
+{% else %}<h2>{{ icon('archive',18) }} Remove this item</h2><p class="sub">The item is hidden from Point of Sale and your lists. Its past sales and history are kept, and you can restore it any time.</p>
+<form method="post" action="{{ url_for('item_archive',pid=p.id) }}" onsubmit="return confirm('Remove {{ p.name|e }} from your active items?')"><button style="background:#7a2b25">Remove item</button></form>{% endif %}</div>
+<div class="card tw"><h2>Recent stock history</h2><table><tr><th>When</th><th>What</th><th>Change</th><th>Balance</th></tr>
+{% for m in mv %}<tr><td>{{ m.created_at|local }}</td><td>{{ m.reason }}</td><td style="color:var(--{{ 'ok' if m.change>0 else 'out' }})">{{ '+' if m.change>0 }}{{ m.change|money }}</td><td>{{ m.balance_after|money }}</td></tr>{% else %}<tr><td colspan="4">No history yet.</td></tr>{% endfor %}</table></div>
+{% endblock %}
+{% block js %}<script>const m=document.getElementById('mode'),l=document.getElementById('qlab'),u="{{ p.unit|e }}";
+m.onchange=()=>{l.textContent={set:'Counted quantity ('+u+')',remove:'Quantity to remove ('+u+')',add:'Quantity to add ('+u+')'}[m.value];document.getElementById('bw').style.display=m.value=='add'?'':'none'}</script>{% endblock %}

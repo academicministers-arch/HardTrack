@@ -1,4 +1,6 @@
 {% extends "base.html" %}{% block c %}<h1 class="brownh">Receipts</h1><p class="sub">Every sale can be reopened and printed on a mini receipt printer (80 mm or 58 mm roll).</p>
-<div class="card tw"><table><tr><th>Receipt</th><th>Date</th><th>Customer</th><th>Total</th><th>Payment</th><th>Print receipt</th></tr>
-{% for r in rows %}<tr><td>{{ r.receipt_no }}</td><td>{{ r.created_at|local }}</td><td>{{ r.customer or 'Walk-in' }}</td><td>{{ cur }} {{ '{:,.0f}'.format(r.total) }}</td>
-<td>{{ r.payment_method or '-' }}</td><td><a href="{{ url_for('receipt_pdf_route',sid_=r.id,w=80) }}" target="_blank">80 mm</a> &middot; <a href="{{ url_for('receipt_pdf_route',sid_=r.id,w=58) }}" target="_blank">58 mm</a></td></tr>{% else %}<tr><td colspan="6">No sales yet. Make one in Point of Sale.</td></tr>{% endfor %}</table></div>{% endblock %}
+<div class="card tw"><table><tr><th>Receipt</th><th>Date</th><th>Customer</th><th>Total</th><th>Payment</th><th>Print receipt</th>{% if is_owner %}<th>Refund</th>{% endif %}</tr>
+{% for r in rows %}<tr><td>{{ r.receipt_no }}{% if r.nret %} <span class="pill low">Returned</span>{% endif %}</td><td>{{ r.created_at|local }}</td><td>{{ r.customer or 'Walk-in' }}</td>
+<td>{{ cur }} {{ r.total|money }}{% if r.refunded|float>0 %}<small class="mut"> (refunded {{ r.refunded|money }})</small>{% endif %}</td>
+<td>{{ r.payment_method or '-' }}</td><td><a href="{{ url_for('receipt_pdf_route',sid_=r.id,w=80) }}" target="_blank">80 mm</a> &middot; <a href="{{ url_for('receipt_pdf_route',sid_=r.id,w=58) }}" target="_blank">58 mm</a></td>
+{% if is_owner %}<td><a href="{{ url_for('return_sale',sale_id=r.id) }}">Return / refund</a></td>{% endif %}</tr>{% else %}<tr><td colspan="7">No sales yet. Make one in Point of Sale.</td></tr>{% endfor %}</table></div>{% endblock %}

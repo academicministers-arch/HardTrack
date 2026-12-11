@@ -3,6 +3,8 @@
   stock_report()  A4 landscape  - full stock report for the whole shop
   stock_card()    A4 portrait   - one item: details, batches received, full movement ledger
   receipt()       roll paper    - customer receipt for 80 mm / 58 mm thermal (mini) printers
+  return_receipt(), payment_receipt()  roll paper - refund slip and payment-on-account slip
+  customer_statement()  A4      - what a customer owes: credit sales, payments and returns
 
 These functions only draw. All data is passed in by app.py, so nothing here touches the database.
 """
@@ -324,13 +326,17 @@ def balance_chart(points, reorder, now, width, height=130):
     return d
 
 def movement_kind(reason):
-    r = (reason or "").strip()
-    if r.lower().startswith("sale"): return "Sale", r[4:].strip() or "-"
-    if r.lower().startswith("opening"): return "Opening", "Opening stock"
-    if r.lower().startswith("restock"):
+    r = (reason or "").strip(); low = r.lower()
+    if low.startswith("sale"): return "Sale", r[4:].strip() or "-"
+    if low.startswith("return"): return "Return", r[6:].strip() or "Customer return"
+    if low.startswith("adjustment"):
+        why = r.split(":", 1)[1].strip() if ":" in r else ""
+        return "Adjust", why or "Stock adjustment"
+    if low.startswith("opening"): return "Opening", "Opening stock"
+    if low.startswith("restock"):
         src = r[r.find("(") + 1:r.find(")")] if "(" in r else ""
         return "Restock", {"upload": "File upload", "manual": "Manual entry"}.get(src, src.capitalize() or "-")
-    return (r or "Adjustment"), "-"
+    return (r or "Adjust"), "-"
 
 def stock_card(shop, p, movements, batches, totals, now, by, truncated=0):
     """p: product row. movements: ledger rows oldest first. batches: [{batch_no, first, reason, qty}].
@@ -358,9 +364,11 @@ def stock_card(shop, p, movements, batches, totals, now, by, truncated=0):
               info_grid([[("Bar number", p["bar_number"] or "-"), ("Current batch", p.get("batch_no") or "-"), ("Unit", p["unit"] or "-"), ("Reorder level", qty(reorder))],
                          [(f"Cost price ({cur})", money(cost)), (f"Selling price ({cur})", money(price)), ("Unit margin", margin), ("Shop", shop.get("name") or "-")],
                          [("Last received", dfmt(totals["last_in"])), ("Last sold", dfmt(totals["last_sale"])),
-                          ("Avg sold per day (30d)", qty(totals["avg_daily"])), ("Days of cover", cover)]], W),
+                          ("Avg sold per day (30d)", qty(totals["avg_daily"])), ("Days of cover", cover)],
+                         [("Adjustments (net)", ("+" if totals.get("adjusted", 0) > 0 else "") + qty(totals.get("adjusted", 0))), ("Returned by customers", qty(totals.get("returned", 0))),
+                          ("Sales made", str(totals.get("sales_n", 0))), ("Movements recorded", str(totals.get("moves", len(movements))))]], W),
               Spacer(1, 10),
-              kpi_row([("Total received", f"{qty(totals['received'])} {p['unit'] or ''}", None), ("Total sold", f"{qty(totals['sold'])} {p['unit'] or ''}", None),
+              kpi_row([("Total received", f"{qty(totals['received'])} {p['unit'] or ''}", None), ("Total sold (net of returns)", f"{qty(totals['sold'])} {p['unit'] or ''}", None),
                        ("Balance on hand", f"{qty(bal)} {p['unit'] or ''}", STATUS[st][1]), (f"Stock value ({cur})", money(bal * cost), None)], W),
               Spacer(1, 14), Paragraph("Stock balance over time", H2), balance_chart([(m["created_at"], float(m["balance_after"])) for m in movements], reorder, now, W)]
 
@@ -394,105 +402,164 @@ def stock_card(shop, p, movements, batches, totals, now, by, truncated=0):
     return _build(f"Stock Card - {p['name']}", story, shop, f"Generated {stamp(now)} by {by or '-'}", size)
 
 
-# ---------------------------------------------------------------- 3. customer receipt (thermal roll: 80 mm or 58 mm)
-def receipt(shop, sale, items, width_mm=80):
-    """Black-on-white, sized to the paper roll, height fitted to the content so nothing is wasted or cut."""
-    narrow = width_mm <= 60
-    W = width_mm * mm
-    M = (3.2 if narrow else 4) * mm
-    CW = W - 2 * M
-    fs = 7.3 if narrow else 8.6
-    FONT, BOLD = "Helvetica", "Helvetica-Bold"
-    cur = shop.get("currency") or "UGX"
-    when = sale["created_at"]
-    total = float(sale["total"])
-    paid_raw = sale.get("amount_paid")
-    paid = float(paid_raw) if paid_raw is not None else None
-    method = sale.get("payment_method") or ""      # blank for sales made before payments were recorded
-    receipt_no = str(sale.get("receipt_no") or "")
-
-    def render(c, H):
-        y = H - 4.5 * mm
-        def put(s, size=fs, bold=False, align="left", gap=0):
-            nonlocal y
-            f = BOLD if bold else FONT
-            for ln in (simpleSplit(str(s), f, size, CW) or [""]):
-                y -= size * 1.34
-                c.setFont(f, size)
-                if align == "center": c.drawCentredString(W / 2, y, ln)
-                elif align == "right": c.drawRightString(W - M, y, ln)
-                else: c.drawString(M, y, ln)
-            y -= gap
-        def pair(l, r, size=fs, bold=False):
-            nonlocal y
-            f = BOLD if bold else FONT
-            while size > 6 and c.stringWidth(l, f, size) + c.stringWidth(r, f, size) + 6 > CW: size -= .4   # shrink to fit narrow rolls
-            y -= size * 1.34
-            c.setFont(f, size); c.drawString(M, y, l); c.drawRightString(W - M, y, r)
-        def rule(dash=True, w=.7, gap=2.6):
-            nonlocal y
-            y -= gap + 1.8
-            c.setLineWidth(w); c.setDash([1.7, 1.7] if dash else [], 0)
-            c.line(M, y, W - M, y); c.setDash([], 0)
-            y -= gap
+# ---------------------------------------------------------------- thermal roll engine (80 mm / 58 mm)
+class Roll:
+    """Draws on a roll. Used twice: once to measure the height, once to draw, so no paper is wasted or cut."""
+    def __init__(self, c, W, H, narrow):
+        self.c, self.W, self.y, self.narrow = c, W, H - 4.5 * mm, narrow
+        self.M = (3.2 if narrow else 4) * mm; self.CW = W - 2 * self.M
+        self.fs = 7.3 if narrow else 8.6
         c.setFillColor(colors.black); c.setStrokeColor(colors.black)
+    def put(self, s, size=None, bold=False, align="left", gap=0):
+        size = size or self.fs; f = "Helvetica-Bold" if bold else "Helvetica"
+        for ln in (simpleSplit(str(s), f, size, self.CW) or [""]):
+            self.y -= size * 1.34; self.c.setFont(f, size)
+            if align == "center": self.c.drawCentredString(self.W / 2, self.y, ln)
+            elif align == "right": self.c.drawRightString(self.W - self.M, self.y, ln)
+            else: self.c.drawString(self.M, self.y, ln)
+        self.y -= gap
+    def pair(self, l, r, size=None, bold=False):
+        size = size or self.fs; f = "Helvetica-Bold" if bold else "Helvetica"
+        while size > 6 and self.c.stringWidth(l, f, size) + self.c.stringWidth(r, f, size) + 6 > self.CW: size -= .4
+        self.y -= size * 1.34; self.c.setFont(f, size)
+        self.c.drawString(self.M, self.y, l); self.c.drawRightString(self.W - self.M, self.y, r)
+    def rule(self, dash=True, w=.7, gap=2.6):
+        self.y -= gap + 1.8; self.c.setLineWidth(w); self.c.setDash([1.7, 1.7] if dash else [], 0)
+        self.c.line(self.M, self.y, self.W - self.M, self.y); self.c.setDash([], 0); self.y -= gap
+    def header(self, shop, title):
+        fs = self.fs
+        self.put((shop.get("name") or "").upper(), fs + (3 if self.narrow else 4), True, "center", 1)
+        if shop.get("address"): self.put(shop["address"], fs - .4, False, "center")
+        if shop.get("phone"): self.put(f"Tel: {shop['phone']}", fs - .4, False, "center")
+        if shop.get("tin"): self.put(f"TIN: {shop['tin']}", fs - .4, False, "center")
+        self.rule(False, 1.2, 3.5); self.put(title, fs + 1.6, True, "center", 1)
+    def box(self, text, wide=24):
+        self.y -= 3; bw, bh = max(wide * mm, self.c.stringWidth(text, "Helvetica-Bold", self.fs + 4) + 10), 7.2 * mm
+        self.c.setLineWidth(1.3); self.c.roundRect((self.W - bw) / 2, self.y - bh, bw, bh, 2, stroke=1, fill=0)
+        self.c.setFont("Helvetica-Bold", self.fs + 4); self.c.drawCentredString(self.W / 2, self.y - bh + 2.1 * mm, text); self.y -= bh + 6
+    def barcode(self, code):
+        if not code: return
+        dot = .125 * mm
+        for k in (3, 2, 1):
+            bc = code128.Code128(code, barHeight=9 * mm, barWidth=k * dot, humanReadable=False)
+            if bc.width <= self.CW or k == 1: break
+        bc.drawOn(self.c, (self.W - bc.width) / 2, self.y - bc.height); self.y -= bc.height + 2
+        self.put(code, self.fs - .6, False, "center", 3)
+    def footer(self, line1, line2=""):
+        fs = self.fs
+        self.put(line1, fs + .4, True, "center", 1)
+        if line2: self.put(line2, fs - .8, False, "center", 2)
+        self.put(CREDIT, fs - 1.2, False, "center")
+        return self.y - 9 * mm        # blank paper so the tear-off / auto-cut clears the last line
 
-        put((shop.get("name") or "").upper(), fs + (3 if narrow else 4), True, "center", 1)
-        if shop.get("address"): put(shop["address"], fs - .4, False, "center")
-        if shop.get("phone"): put(f"Tel: {shop['phone']}", fs - .4, False, "center")
-        rule(False, 1.2, 3.5)
-        put("SALES RECEIPT", fs + 1.6, True, "center", 1)
-        pair("Receipt No:", receipt_no, bold=True)
-        pair("Date:", when.strftime("%d %b %Y"))
-        pair("Time:", when.strftime("%H:%M"))
-        put(f"Customer: {sale.get('customer') or 'Walk-in'}")
-        if sale.get("served_by"): put(f"Served by: {sale['served_by']}")
-        rule()
-        pair("ITEM", f"AMOUNT ({cur})", fs - .8, True)
-        rule(False, .5, 1.8)
+def _roll(width_mm, title, draw):
+    narrow = width_mm <= 60; W = width_mm * mm
+    def render(c, H): return draw(Roll(c, W, H, narrow))
+    probe = canvas.Canvas(io.BytesIO(), pagesize=(W, 6000))
+    H = max(6000 - render(probe, 6000), 95 * mm)
+    buf = io.BytesIO(); c = canvas.Canvas(buf, pagesize=(W, H))
+    c.setTitle(title); c.setAuthor("HardTrack"); render(c, H); c.showPage(); c.save(); buf.seek(0)
+    return buf
+
+def _tax_label(sale, cur):
+    name = sale.get("tax_name") or "VAT"; r = float(sale.get("tax_rate") or 0)
+    return f"{name} {qty(r)}%" + (" (incl.)" if sale.get("tax_inclusive", True) else "")
+
+# ---------------------------------------------------------------- 3. customer receipt
+def receipt(shop, sale, items, width_mm=80):
+    cur = shop.get("currency") or "UGX"
+    total = float(sale["total"]); sub = float(sale.get("subtotal") if sale.get("subtotal") is not None else total)
+    disc, tax = float(sale.get("discount") or 0), float(sale.get("tax") or 0)
+    paid = float(sale["amount_paid"]) if sale.get("amount_paid") is not None else None
+    method = sale.get("payment_method") or ""; no = str(sale.get("receipt_no") or ""); when = sale["created_at"]
+    sale = dict(sale, tax_name=shop.get("tax_name"))
+    def draw(R):
+        fs = R.fs
+        R.header(shop, "SALES RECEIPT")
+        R.pair("Receipt No:", no, bold=True); R.pair("Date:", when.strftime("%d %b %Y")); R.pair("Time:", when.strftime("%H:%M"))
+        R.put(f"Customer: {sale.get('customer') or 'Walk-in'}")
+        if sale.get("served_by"): R.put(f"Served by: {sale['served_by']}")
+        R.rule(); R.pair("ITEM", f"AMOUNT ({cur})", fs - .8, True); R.rule(False, .5, 1.8)
         n_qty = 0.0
         for it in items:
             q_, pr_ = float(it["qty"]), float(it["price"]); n_qty += q_
-            put(it["name"], fs, True)
-            pair(f"  {qty(q_)} x {money(pr_)}", money(q_ * pr_))
-            y -= 1.6
-        rule()
-        pair("Items / Qty", f"{len(items)} / {qty(n_qty)}")
-        y -= 1
-        pair("TOTAL", f"{cur} {money(total)}", fs + 3.6, True)
-        y -= 2
-        if method: pair("Payment", method)
-        if paid is not None and method == "Cash":
-            pair("Amount received", money(paid))
-            pair("Change", money(max(paid - total, 0)), bold=True)
-        rule()
-        # PAID box
-        y -= 3
-        bw, bh = 24 * mm, 7.2 * mm
-        c.setLineWidth(1.3); c.roundRect((W - bw) / 2, y - bh, bw, bh, 2, stroke=1, fill=0)
-        c.setFont(BOLD, fs + 4); c.drawCentredString(W / 2, y - bh + 2.1 * mm, "PAID")
-        y -= bh + 6
-        # barcode of the receipt number
-        if receipt_no:
-            dot = .125 * mm
-            for k in (3, 2, 1):
-                bc = code128.Code128(receipt_no, barHeight=9 * mm, barWidth=k * dot, humanReadable=False)
-                if bc.width <= CW or k == 1: break
-            bc.drawOn(c, (W - bc.width) / 2, y - bc.height)
-            y -= bc.height + 2
-            put(receipt_no, fs - .6, False, "center", 3)
-        put("Thank you for shopping with us!", fs + .4, True, "center", 1)
-        put("Please keep this receipt for your records.", fs - .8, False, "center", 2)
-        put(CREDIT, fs - 1.2, False, "center")
-        return y - 9 * mm          # blank paper so the tear-off / auto-cut clears the last line
+            R.put(it["name"], fs, True); R.pair(f"  {qty(q_)} x {money(pr_)}", money(q_ * pr_)); R.y -= 1.6
+        R.rule(); R.pair("Items / Qty", f"{len(items)} / {qty(n_qty)}"); R.y -= 1
+        if disc > 0 or tax > 0:
+            R.pair("Subtotal", money(sub))
+            if disc > 0: R.pair("Discount", "-" + money(disc))
+            if tax > 0: R.pair(_tax_label(sale, cur), money(tax))
+            R.rule(gap=1.5)
+        R.pair("TOTAL", f"{cur} {money(total)}", fs + 3.6, True); R.y -= 2
+        if method: R.pair("Payment", method)
+        if method == "Cash" and paid is not None:
+            R.pair("Amount received", money(paid)); R.pair("Change", money(max(paid - total, 0)), bold=True)
+        if method == "Credit":
+            if paid: R.pair("Paid now", money(paid))
+            R.pair("BALANCE DUE", f"{cur} {money(sale.get('balance_due', total - (paid or 0)))}", bold=True)
+            if sale.get("account_balance") is not None: R.pair("Total owed on account", f"{cur} {money(sale['account_balance'])}")
+        R.rule()
+        R.box("ON CREDIT" if method == "Credit" else "PAID", 30 if method == "Credit" else 24)
+        R.barcode(no)
+        return R.footer("Thank you for shopping with us!", "Please keep this receipt for your records." if method != "Credit" else "Please pay your balance on or before the agreed date.")
+    return _roll(width_mm, f"Receipt {no}", draw)
 
-    probe = canvas.Canvas(io.BytesIO(), pagesize=(W, 6000))
-    used = 6000 - render(probe, 6000)
-    H = max(used, 95 * mm)
-    buf = io.BytesIO()
-    c = canvas.Canvas(buf, pagesize=(W, H))
-    c.setTitle(f"Receipt {receipt_no}"); c.setAuthor("HardTrack")
-    render(c, H)
-    c.showPage(); c.save()
-    buf.seek(0)
-    return buf
+def return_receipt(shop, r, items, width_mm=80):
+    cur = shop.get("currency") or "UGX"; no = r.get("return_no") or ""
+    def draw(R):
+        fs = R.fs
+        R.header(shop, "REFUND RECEIPT")
+        R.pair("Refund No:", no, bold=True); R.pair("Original sale:", r.get("sale_receipt") or "-")
+        R.pair("Date:", r["created_at"].strftime("%d %b %Y")); R.pair("Time:", r["created_at"].strftime("%H:%M"))
+        R.put(f"Customer: {r.get('customer') or 'Walk-in'}")
+        if r.get("processed_by"): R.put(f"Handled by: {r['processed_by']}")
+        R.rule(); R.pair("RETURNED ITEM", f"REFUND ({cur})", fs - .8, True); R.rule(False, .5, 1.8)
+        for it in items:
+            R.put(it["name"], fs, True); R.pair(f"  {qty(it['qty'])} returned", money(it["line_refund"])); R.y -= 1.6
+        R.rule()
+        if r.get("tax_refunded"): R.pair("Includes tax refunded", money(r["tax_refunded"]))
+        R.pair("TOTAL REFUND", f"{cur} {money(r['refund_total'])}", fs + 3, True); R.y -= 2
+        m = r.get("refund_method") or ""
+        R.pair("Refund method", "Credited to account" if m == "Account" else m)
+        if m == "Account" and r.get("account_balance") is not None: R.pair("Account balance now", f"{cur} {money(r['account_balance'])}")
+        if r.get("reason"): R.put(f"Reason: {r['reason']}")
+        R.rule(); R.box("REFUNDED", 30); R.barcode(no)
+        return R.footer("Thank you.", "Keep this slip as proof of your refund.")
+    return _roll(width_mm, f"Refund {no}", draw)
+
+def payment_receipt(shop, p, width_mm=80):
+    cur = shop.get("currency") or "UGX"; no = p.get("pay_no") or ""
+    def draw(R):
+        fs = R.fs
+        R.header(shop, "PAYMENT RECEIPT")
+        R.pair("Receipt No:", no, bold=True); R.pair("Date:", p["created_at"].strftime("%d %b %Y")); R.pair("Time:", p["created_at"].strftime("%H:%M"))
+        R.put(f"Customer: {p['customer']}")
+        if p.get("received_by"): R.put(f"Received by: {p['received_by']}")
+        R.rule(); R.pair("Owed before", money(p["balance_before"]))
+        R.pair("AMOUNT PAID", f"{cur} {money(p['amount'])}", fs + 3, True); R.y -= 2
+        R.pair("Method", p.get("method") or "-")
+        R.pair("BALANCE NOW", f"{cur} {money(p['balance_after'])}", bold=True)
+        if p.get("note"): R.put(f"Note: {p['note']}")
+        R.rule(); R.box("RECEIVED", 30); R.barcode(no)
+        return R.footer("Thank you for your payment!", "Keep this receipt as proof of payment.")
+    return _roll(width_mm, f"Payment {no}", draw)
+
+# ---------------------------------------------------------------- 4. customer statement (A4)
+def customer_statement(shop, c, ledger, balance, now, by):
+    cur = shop.get("currency") or "UGX"; W = A4[0] - 72
+    story = [Paragraph("Customer Statement", H1), Paragraph(f"Account position as at {stamp(now)}", SUB), Spacer(1, 8),
+             _meta_block([("Customer", c["name"]), ("Phone", c.get("phone") or "-"), ("Address", c.get("address") or "-"),
+                          ("Shop", shop.get("name") or "-"), ("Prepared by", by or "-"), ("Currency", cur)], W), Spacer(1, 10),
+             kpi_row([(f"Amount owed ({cur})", money(max(balance, 0)), OUT_FG if balance > 0 else OK_FG),
+                      ("Credit sales", str(sum(1 for x in ledger if x["kind"] == "Credit sale")), None),
+                      (f"Paid so far ({cur})", money(sum(x["credit"] for x in ledger if x["kind"] == "Payment")), OK_FG)], W),
+             Spacer(1, 14), Paragraph("Account activity", H2)]
+    if ledger:
+        rows = [[dfmt(x["date"], True), x["kind"], P(x["ref"] or "-"), money(x["debit"]) if x["debit"] else "", money(x["credit"]) if x["credit"] else "", money(x["balance"])] for x in ledger]
+        t, cl = data_table(["Date & time", "Type", "Reference", f"Charged ({cur})", f"Paid / credited ({cur})", f"Balance ({cur})"], rows,
+                           [95, 70, 90, 80, 100, 88], align_right=(3, 4, 5))
+        cl.append(("FONTNAME", (5, 1), (5, -1), "Helvetica-Bold")); t.setStyle(TableStyle(cl)); story.append(t)
+    else:
+        story.append(Paragraph("No credit activity yet.", SUB))
+    story += [Spacer(1, 10), Paragraph("Please settle any balance shown above. Thank you for your business.", NOTE), signoff(W)]
+    return _build(f"Statement - {c['name']}", story, shop, f"Generated {stamp(now)} by {by or '-'}", A4)

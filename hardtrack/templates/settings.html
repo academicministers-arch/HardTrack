@@ -1,0 +1,7 @@
+{% extends "base.html" %}{% block c %}<h1 class="brownh">Settings</h1><p class="sub">Shop details printed on receipts, and tax.</p>
+<form method="post"><div class="card"><h2>Shop</h2><div class="form"><div><label>Shop name</label><input name="name" value="{{ s.name }}" required></div><div><label>Address</label><input name="address" value="{{ s.address or '' }}"></div>
+<div><label>Phone</label><input name="phone" value="{{ s.phone or '' }}"></div><div><label>Currency</label><input name="currency" value="{{ s.currency or 'UGX' }}" maxlength="5"></div><div><label>Tax number (TIN)</label><input name="tin" value="{{ s.tin or '' }}"></div></div></div>
+<div class="card"><h2>Tax / VAT</h2><p class="sub" style="margin-bottom:10px">Leave the rate at 0 if your shop does not charge tax.</p><div class="form"><div><label>Tax name</label><input name="tax_name" value="{{ s.tax_name or 'VAT' }}" maxlength="20"></div>
+<div><label>Rate %</label><input name="tax_rate" type="number" step="any" min="0" max="100" value="{{ s.tax_rate|money }}"></div>
+<div><label>Your prices</label><select name="tax_mode"><option value="inclusive" {{ 'selected' if s.tax_inclusive is not false }}>already include tax</option><option value="exclusive" {{ 'selected' if s.tax_inclusive is false }}>do not include tax (add it on top)</option></select></div></div>
+<p class="sub" style="margin:10px 0 0">Changing this only affects new sales. Old receipts keep the tax they were made with.</p></div><button>Save settings</button></form>{% endblock %}

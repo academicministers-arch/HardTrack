@@ -1,0 +1,7 @@
+{% extends "base.html" %}{% from "_icons.html" import icon %}{% block c %}<h1 class="brownh">Customers</h1><p class="sub">People who buy on account, what they owe, and their payments.</p>
+<div class="kpis" style="max-width:520px"><div class="card kpi bad"><span class="kl">Total owed to the shop</span><span class="kv">{{ cur }} {{ owed|money }}</span></div></div>
+<div class="card"><h2>Add customer</h2><form method="post" class="form"><div><label>Name</label><input name="name" required></div><div><label>Phone</label><input name="phone"></div><div><label>Address</label><input name="address"></div><button>Add customer</button></form></div>
+<div class="card"><form method="get" class="form" style="grid-template-columns:1fr auto"><input name="q" value="{{ term }}" placeholder="Search by name or phone"><button>Search</button></form></div>
+<div class="card tw"><table><tr><th>Customer</th><th>Phone</th><th>Owes</th><th></th></tr>
+{% for c in rows %}<tr><td>{{ c.name }}</td><td>{{ c.phone or '-' }}</td><td>{% if c.balance|float>0 %}<b style="color:var(--out)">{{ cur }} {{ c.balance|money }}</b>{% else %}<span class="mut">Nothing</span>{% endif %}</td><td><a href="{{ url_for('customer',cid=c.id) }}"><b>Open</b></a></td></tr>
+{% else %}<tr><td colspan="4">No customers yet. They are added automatically on a credit sale.</td></tr>{% endfor %}</table></div>{% endblock %}
